@@ -114,3 +114,37 @@ export function humansize(bytes: number): string {
 export function splitPath(path: string): string[] {
   return path.split("/").map(decodeURIComponent).filter(Boolean);
 }
+
+export async function searchFiles(q: string, signal?: AbortSignal): Promise<LsEntry[]> {
+  if (!q.trim()) return [];
+  const res = await fetch("/?srch", {
+    method: "POST",
+    signal,
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ q, n: 50 }),
+  });
+  const text = await res.text();
+  let data: { hits?: Array<{ rp?: string; sz?: number; ts?: number }> } = {};
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error(text.slice(0, 120) || `HTTP ${res.status}`);
+  }
+  if (!res.ok) throw new Error(text.slice(0, 120) || `HTTP ${res.status}`);
+  return (data.hits ?? []).map((h) => {
+    const rp = h.rp ?? "";
+    const name = rp.split("/").pop() ?? rp;
+    const ts = typeof h.ts === "number" ? h.ts : 0;
+    return {
+      name,
+      href: rp,
+      ext: "",
+      sz: typeof h.sz === "number" ? h.sz : 0,
+      ts,
+      dt: ts > 0 ? new Date(ts * 1000).toISOString().slice(0, 19).replace("T", " ") : "",
+      isDir: false,
+      tags: {},
+    };
+  });
+}

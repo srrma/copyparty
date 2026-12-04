@@ -32,8 +32,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
-import { fetchLs, humansize, kindOf, splitPath, type LsEntry, type LsResult } from "@/lib/api";
+import { fetchLs, humansize, kindOf, searchFiles, splitPath, type LsEntry, type LsResult } from "@/lib/api";
 import { deleteItem, mkdir as apiMkdir, uploadFile, type UploadProgress } from "@/lib/upload";
+import { copyItem, moveItem, renameItem } from "@/lib/ops";
 
 interface ActiveUpload {
   id: string;
@@ -86,6 +87,13 @@ export default function App() {
   const [mkdirName, setMkdirName] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [opError, setOpError] = useState<string | null>(null);
+  const [sortKey, setSortKey] = useState<"name" | "size" | "modified">("name");
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameName, setRenameName] = useState("");
+  const [picker, setPicker] = useState<{ mode: "move" | "copy"; target: string } | null>(null);
+  const [pickerDirs, setPickerDirs] = useState<LsEntry[]>([]);
+  const [searchHits, setSearchHits] = useState<LsEntry[] | null>(null);
+  const [searching, setSearching] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const uploadsRef = useRef<ActiveUpload[]>([]);
 
@@ -110,7 +118,6 @@ export default function App() {
   }, [path, load]);
 
   const isRoot = path === "/" || path === "";
-  const [sortKey, setSortKey] = useState<"name" | "size" | "modified">("name");
   const entries: LsEntry[] = useMemo(() => {
     if (!data) return [];
     const base = [...data.dirs, ...data.files];
@@ -123,10 +130,32 @@ export default function App() {
     });
   }, [data, sortKey]);
 
-  const filtered = useMemo(
+  const localFiltered = useMemo(
     () => entries.filter((f) => f.name.toLowerCase().includes(query.toLowerCase())),
     [entries, query],
   );
+
+  // Server-side search wins when it answers; otherwise the local filter.
+  useEffect(() => {
+    const q = query.trim();
+    if (!q) { setSearchHits(null); return; }
+    setSearching(true);
+    const ac = new AbortController();
+    const t = setTimeout(async () => {
+      try {
+        const hits = await searchFiles(q, ac.signal);
+        setSearchHits(hits);
+      } catch (e) {
+        if ((e as Error).name !== "AbortError") setSearchHits(null);
+      } finally {
+        if (!ac.signal.aborted) setSearching(false);
+      }
+    }, 400);
+    return () => { clearTimeout(t); ac.abort(); };
+  }, [query]);
+
+  const filtered = searchHits ?? localFiltered;
+  const inSearch = searchHits !== null;
 
   const crumbs = useMemo(() => splitPath(path), [path]);
 
@@ -155,6 +184,7 @@ export default function App() {
   const perms = data?.perms ?? (error ? ["read", "write", "delete"] : []);
   const canWrite = perms.includes("write");
   const canDelete = perms.includes("delete");
+  const canMove = perms.includes("move");
 
   function updateUpload(id: string, progress: UploadProgress) {
     setUploads((us) => us.map((u) => (u.id === id ? { ...u, progress } : u)));
@@ -195,6 +225,56 @@ export default function App() {
           uploadsRef.current = uploadsRef.current.filter((u) => u.id !== id);
         }, 6000);
       }
+    }
+  }
+
+  // target-folder picker for move/copy
+  useEffect(() => {
+    if (!picker) return;
+    let cancelled = false;
+    fetchLs(picker.target)
+      .then((r) => { if (!cancelled) setPickerDirs(r.dirs); })
+      .catch(() => { if (!cancelled) setPickerDirs([]); });
+    return () => { cancelled = true; };
+  }, [picker?.target, picker?.mode]);
+
+  async function doRename() {
+    const name = renameName.trim();
+    const sel = [...selected];
+    if (!name || sel.length !== 1) return;
+    const entry = entries.find((e) => e.name === sel[0]);
+    if (!entry) return;
+    const base = path.endsWith("/") ? path : path + "/";
+    try {
+      await renameItem(base + encodeURIComponent(entry.name) + (entry.isDir ? "/" : ""), name, path);
+      setRenameOpen(false);
+      setSelected(new Set());
+      setOpError(null);
+      await load(path);
+    } catch (e) {
+      setOpError(e instanceof Error ? e.message : "rename failed");
+    }
+  }
+
+  async function doPickerAct() {
+    if (!picker) return;
+    const items = [...selected];
+    const base = path.endsWith("/") ? path : path + "/";
+    try {
+      for (const name of items) {
+        const entry = entries.find((e) => e.name === name);
+        if (!entry) continue;
+        const src = base + encodeURIComponent(name) + (entry.isDir ? "/" : "");
+        const dst = (picker.target.endsWith("/") ? picker.target : picker.target + "/") + name;
+        if (picker.mode === "move") await moveItem(src, dst);
+        else await copyItem(src, dst);
+      }
+      setPicker(null);
+      setSelected(new Set());
+      setOpError(null);
+      await load(path);
+    } catch (e) {
+      setOpError(e instanceof Error ? e.message : "failed");
     }
   }
 
@@ -348,6 +428,17 @@ export default function App() {
                   <span className="text-sm text-muted-foreground inline-flex items-center gap-1">
                     <Check className="h-4 w-4" /> {selected.size} selected
                   </span>
+                  {selected.size === 1 && (
+                    <Button size="sm" variant="outline" disabled={!canMove} onClick={() => { setRenameName([...selected][0]); setRenameOpen(true); }}>
+                      Rename
+                    </Button>
+                  )}
+                  <Button size="sm" variant="outline" disabled={!canMove} onClick={() => setPicker({ mode: "move", target: "/" })}>
+                    Move
+                  </Button>
+                  <Button size="sm" variant="outline" disabled={!canMove} onClick={() => setPicker({ mode: "copy", target: "/" })}>
+                    Copy
+                  </Button>
                   <Button size="sm" variant="destructive" disabled={!canDelete} onClick={() => setConfirmDelete(true)}>
                     <Trash2 className="h-4 w-4" /> Delete
                   </Button>
@@ -384,7 +475,8 @@ export default function App() {
               <button className="text-muted-foreground hover:underline" onClick={() => crumbTo(0)}>
                 Home
               </button>
-              {crumbs.map((c, i) => (
+              {inSearch && <span className="text-muted-foreground ml-1">Search</span>}
+              {!inSearch && crumbs.map((c, i) => (
                 <span key={i} className="flex items-center gap-1">
                   <ChevronRight className="h-3 w-3 text-muted-foreground" />
                   <button
@@ -396,7 +488,7 @@ export default function App() {
                 </span>
               ))}
               <span className="ml-2 text-muted-foreground">/ {filtered.length} items</span>
-              {loading && <span className="ml-2 text-muted-foreground animate-pulse">loading…</span>}
+              {(loading || searching) ? <span className="ml-2 text-muted-foreground animate-pulse">loading…</span> : null}
               {data?.acct && data.acct !== "*" && (
                 <span className="ml-auto text-xs text-muted-foreground">
                   {data.acct} · {data.perms.join(" ")}
@@ -424,27 +516,31 @@ export default function App() {
                   {filtered.map((f) => {
                     const kind = kindOf(f);
                     const Icon = KIND_ICON[kind] ?? File;
-                    const isSel = selected.has(f.name);
+                    const id = inSearch ? f.href : f.name;
+                    const isSel = selected.has(id);
                     return (
                       <div
-                        key={f.name}
+                        key={id}
                         tabIndex={0}
                         role="button"
                         aria-label={f.name}
-                        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (f.isDir) open(f); else toggle(f.name); } }}
+                        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (f.isDir) open(f); else toggle(id); } }}
                         className={cn(
                           "grid grid-cols-[2rem_1fr_12rem_6rem_2rem] items-center gap-2 px-3 py-2.5 border-b last:border-0 text-sm hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:bg-accent/60",
                           f.isDir && "cursor-pointer",
                           isSel && "bg-primary/10",
                         )}
-                        onClick={(e) => { e.stopPropagation(); if (f.isDir) open(f); else toggle(f.name); }}
+                        onClick={(e) => { e.stopPropagation(); if (f.isDir) open(f); else toggle(id); }}
                       >
                         <span onClick={(e) => e.stopPropagation()} className="flex items-center p-2 -m-2">
-                          <Checkbox checked={isSel} onCheckedChange={() => toggle(f.name)} />
+                          <Checkbox checked={isSel} onCheckedChange={() => toggle(id)} />
                         </span>
                         <span className="flex items-center gap-3 min-w-0">
                           <Icon className={cn("h-5 w-5 shrink-0", KIND_COLOR[kind])} />
                           <span className="truncate font-medium">{f.name}</span>
+                          {inSearch && f.href.includes("/") && (
+                            <span className="truncate text-xs text-muted-foreground">/{f.href.slice(0, f.href.lastIndexOf("/"))}/</span>
+                          )}
                         </span>
                         <span className="text-muted-foreground truncate">{fmtDate(f.dt)}</span>
                         <span className="text-muted-foreground text-right">{f.isDir ? "-" : humansize(f.sz)}</span>
@@ -463,6 +559,9 @@ export default function App() {
                                   Download
                                 </a>
                               </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { setSelected(new Set([f.name])); if (canMove) { setRenameName(f.name); setRenameOpen(true); } }}>Rename</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { setSelected(new Set([f.name])); setPicker({ mode: "move", target: "/" }); }}>Move to…</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { setSelected(new Set([f.name])); setPicker({ mode: "copy", target: "/" }); }}>Copy to…</DropdownMenuItem>
                             <DropdownMenuItem onClick={() => { setSelected(new Set([f.name])); setConfirmDelete(true); }}>Move to trash</DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
@@ -470,7 +569,7 @@ export default function App() {
                     );
                   })}
                   {!loading && filtered.length === 0 && (
-                    <p className="py-10 text-center text-sm text-muted-foreground">This folder is empty.</p>
+                    <p className="py-10 text-center text-sm text-muted-foreground">{inSearch ? "No results" : "This folder is empty."}</p>
                   )}
                 </div>
               ) : (
@@ -542,6 +641,44 @@ export default function App() {
               </div>
             )}
 
+            {renameOpen && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setRenameOpen(false)} onKeyDown={(e) => e.key === "Escape" && setRenameOpen(false)} tabIndex={-1}>
+                <div className="w-96 rounded-lg bg-background p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+                  <p className="font-medium">Rename</p>
+                  <Input autoFocus value={renameName} onChange={(e) => setRenameName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && doRename()} className="mt-3" />
+                  <div className="mt-4 flex justify-end gap-2">
+                    <Button variant="outline" size="sm" onClick={() => setRenameOpen(false)}>Cancel</Button>
+                    <Button size="sm" disabled={!renameName.trim()} onClick={doRename}>Save</Button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {picker && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setPicker(null)} onKeyDown={(e) => e.key === "Escape" && setPicker(null)} tabIndex={-1}>
+                <div className="w-96 rounded-lg bg-background p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+                  <p className="font-medium">{picker.mode === "move" ? "Move" : "Copy"} to…</p>
+                  <p className="mt-1 text-sm text-muted-foreground">in <span className="font-mono">{picker.target}</span></p>
+                  <div className="mt-3 max-h-48 overflow-auto rounded-lg bg-muted/50 p-1">
+                    {picker.target !== "/" && picker.target !== "" && (
+                      <button className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-background" onClick={() => setPicker({ ...picker, target: picker.target.replace(/[^/]+\/?$/, "") || "/" })}>
+                        <Folder className="h-4 w-4" /> ..
+                      </button>
+                    )}
+                    {pickerDirs.map((d) => (
+                      <button key={d.name} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-background" onClick={() => setPicker({ ...picker, target: picker.target.endsWith("/") ? picker.target + d.name + "/" : picker.target + "/" + d.name + "/" })}>
+                        <Folder className="h-4 w-4" /> {d.name}
+                      </button>
+                    ))}
+                    {pickerDirs.length === 0 && <p className="px-2 py-1.5 text-sm text-muted-foreground">No folders here</p>}
+                  </div>
+                  <div className="mt-4 flex justify-end gap-2">
+                    <Button variant="outline" size="sm" onClick={() => setPicker(null)}>Cancel</Button>
+                    <Button size="sm" onClick={doPickerAct}>{picker.mode === "move" ? "Move here" : "Copy here"}</Button>
+                  </div>
+                </div>
+              </div>
+            )}
             {confirmDelete && (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setConfirmDelete(false)} onKeyDown={(e) => e.key === "Escape" && setConfirmDelete(false)} tabIndex={-1}>
                 <div className="w-96 rounded-lg bg-background p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
