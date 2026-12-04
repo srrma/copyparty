@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -24,6 +24,7 @@ import {
   Plus,
   MoreVertical,
   Bell,
+  X,
   Moon,
   Sun,
   Check,
@@ -40,6 +41,14 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { fetchLs, humansize, kindOf, splitPath, type LsEntry, type LsResult } from "@/lib/api";
+import { deleteItem, mkdir as apiMkdir, uploadFile, type UploadProgress } from "@/lib/upload";
+
+interface ActiveUpload {
+  id: string;
+  name: string;
+  progress: UploadProgress;
+  controller: AbortController;
+}
 
 const MOCK_FILES: LsEntry[] = [
   { name: "Documents", href: "Documents/", sz: 0, ext: "---", dt: "2026-12-03 10:00:00", ts: 0, isDir: true, tags: {} },
@@ -101,6 +110,14 @@ export default function App() {
   const [data, setData] = useState<LsResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [uploads, setUploads] = useState<ActiveUpload[]>([]);
+  const [dragOver, setDragOver] = useState(false);
+  const [showMkdir, setShowMkdir] = useState(false);
+  const [mkdirName, setMkdirName] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [opError, setOpError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const uploadsRef = useRef<ActiveUpload[]>([]);
 
   const load = useCallback(async (p: string, signal?: AbortSignal) => {
     setLoading(true);
@@ -158,6 +175,84 @@ export default function App() {
   function crumbTo(n: number) {
     setSelected(new Set());
     setPath(n <= 0 ? "/" : "/" + crumbs.slice(0, n).join("/") + "/");
+  }
+
+  const perms = data?.perms ?? (error ? ["read", "write", "delete"] : []);
+  const canWrite = perms.includes("write");
+  const canDelete = perms.includes("delete");
+
+  function updateUpload(id: string, progress: UploadProgress) {
+    setUploads((us) => us.map((u) => (u.id === id ? { ...u, progress } : u)));
+    uploadsRef.current = uploadsRef.current.map((u) => (u.id === id ? { ...u, progress } : u));
+  }
+
+  async function runUploads(files: FileList | File[]) {
+    const list = Array.from(files);
+    if (!list.length) return;
+    setOpError(null);
+    for (const file of list) {
+      const id = Date.now() + "-" + Math.random().toString(36).slice(2);
+      const controller = new AbortController();
+      const entry: ActiveUpload = {
+        id,
+        name: file.name,
+        progress: { status: "hashing", loaded: 0, total: file.size },
+        controller,
+      };
+      setUploads((us) => [...us, entry]);
+      uploadsRef.current = [...uploadsRef.current, entry];
+      try {
+        const res = await uploadFile(path, file, {
+          signal: controller.signal,
+          onProgress: (p) => updateUpload(id, p),
+        });
+        updateUpload(id, { status: "done", loaded: res.name.length, total: file.size, message: res.name });
+        setTimeout(() => {
+          setUploads((us) => us.filter((u) => u.id !== id));
+          uploadsRef.current = uploadsRef.current.filter((u) => u.id !== id);
+        }, 4000);
+        await load(path);
+      } catch (e) {
+        const msg = (e as Error).name === "AbortError" ? "cancelled" : e instanceof Error ? e.message : "failed";
+        updateUpload(id, { status: "error", loaded: 0, total: file.size, message: msg });
+        setTimeout(() => {
+          setUploads((us) => us.filter((u) => u.id !== id));
+          uploadsRef.current = uploadsRef.current.filter((u) => u.id !== id);
+        }, 6000);
+      }
+    }
+  }
+
+  async function doMkdir() {
+    const name = mkdirName.trim();
+    if (!name) return;
+    try {
+      await apiMkdir(path, name);
+      setShowMkdir(false);
+      setMkdirName("");
+      setOpError(null);
+      await load(path);
+    } catch (e) {
+      setOpError(e instanceof Error ? e.message : "mkdir failed");
+    }
+  }
+
+  async function doDelete() {
+    const names = [...selected];
+    try {
+      for (const name of names) {
+        const entry = entries.find((e) => e.name === name);
+        const base = path.endsWith("/") ? path : path + "/";
+        const itemPath = base + encodeURIComponent(name) + (entry?.isDir ? "/" : "");
+        await deleteItem(itemPath);
+      }
+      setConfirmDelete(false);
+      setSelected(new Set());
+      setOpError(null);
+      await load(path);
+    } catch (e) {
+      setOpError(e instanceof Error ? e.message : "delete failed");
+    }
   }
 
   return (
@@ -244,7 +339,36 @@ export default function App() {
             )}
           </aside>
 
-          <main className="flex-1 min-w-0 flex flex-col">
+          <main
+            className="flex-1 min-w-0 flex flex-col"
+            onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOver(false);
+              if (e.dataTransfer.files.length) runUploads(e.dataTransfer.files);
+            }}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) runUploads(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            {dragOver && (
+              <div className="fixed inset-0 z-40 flex items-center justify-center bg-primary/10 border-2 border-dashed border-primary pointer-events-none">
+                <p className="rounded-full bg-background px-6 py-3 shadow-lg font-medium">Drop files to upload to {path}</p>
+              </div>
+            )}
+            {opError && (
+              <div className="mx-6 mt-4 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-2 text-sm">
+                {opError}
+              </div>
+            )}
             {error && (
               <div className="mx-6 mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm">
                 Backend unreachable ({error}). {usingMock ? "Showing demo files. Start copyparty and reload." : `Failed to load ${path}.`}
@@ -255,12 +379,21 @@ export default function App() {
             )}
 
             <div className="flex items-center gap-3 px-6 pt-4 pb-2 flex-wrap">
-              <Button size="sm"><Upload className="h-4 w-4" /> Upload</Button>
-              <Button size="sm" variant="outline"><Folder className="h-4 w-4" /> New folder</Button>
+              <Button size="sm" disabled={!canWrite} onClick={() => fileInputRef.current?.click()}>
+                <Upload className="h-4 w-4" /> Upload
+              </Button>
+              <Button size="sm" variant="outline" disabled={!canWrite} onClick={() => setShowMkdir(true)}>
+                <Folder className="h-4 w-4" /> New folder
+              </Button>
               {selected.size > 0 && (
-                <span className="text-sm text-muted-foreground inline-flex items-center gap-1">
-                  <Check className="h-4 w-4" /> {selected.size} selected
-                </span>
+                <>
+                  <span className="text-sm text-muted-foreground inline-flex items-center gap-1">
+                    <Check className="h-4 w-4" /> {selected.size} selected
+                  </span>
+                  <Button size="sm" variant="destructive" disabled={!canDelete} onClick={() => setConfirmDelete(true)}>
+                    <Trash2 className="h-4 w-4" /> Delete
+                  </Button>
+                </>
               )}
               <div className="ml-auto flex items-center gap-1">
                 <div className="flex rounded-full border p-0.5">
@@ -342,9 +475,11 @@ export default function App() {
                           f.isDir && "cursor-pointer",
                           isSel && "bg-primary/10",
                         )}
-                        onClick={() => (f.isDir ? open(f) : toggle(f.name))}
+                        onClick={(e) => { e.stopPropagation(); if (f.isDir) open(f); else toggle(f.name); }}
                       >
-                        <Checkbox checked={isSel} onCheckedChange={() => toggle(f.name)} />
+                        <span onClick={(e) => e.stopPropagation()} className="flex items-center">
+                          <Checkbox checked={isSel} onCheckedChange={() => toggle(f.name)} />
+                        </span>
                         <span className="flex items-center gap-3 min-w-0">
                           <Icon className={cn("h-5 w-5 shrink-0", KIND_COLOR[kind])} />
                           <span className="truncate font-medium">{f.name}</span>
@@ -364,7 +499,7 @@ export default function App() {
                             <DropdownMenuItem>Share</DropdownMenuItem>
                             <DropdownMenuItem>Rename</DropdownMenuItem>
                             <DropdownMenuItem>Download</DropdownMenuItem>
-                            <DropdownMenuItem>Move to trash</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { setSelected(new Set([f.name])); setConfirmDelete(true); }}>Move to trash</DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </div>
@@ -400,6 +535,60 @@ export default function App() {
                 </div>
               )}
             </div>
+
+            {uploads.length > 0 && (
+              <div className="border-t px-6 py-3 space-y-2 bg-muted/30">
+                {uploads.map((u) => {
+                  const pct = u.progress.total ? Math.round((u.progress.loaded / u.progress.total) * 100) : 0;
+                  return (
+                    <div key={u.id} className="flex items-center gap-3 text-sm">
+                      <span className="w-44 truncate font-medium">{u.name}</span>
+                      <div className="flex-1 h-2 rounded-full bg-muted overflow-hidden">
+                        <div
+                          className={cn("h-full rounded-full", u.progress.status === "error" ? "bg-destructive" : "bg-primary")}
+                          style={{ width: `${u.progress.status === "done" ? 100 : pct}%` }}
+                        />
+                      </div>
+                      <span className="w-48 text-xs text-muted-foreground truncate">
+                        {u.progress.status === "done" ? `Done${u.progress.message ? ": " + u.progress.message : ""}` : u.progress.status === "error" ? u.progress.message : `${u.progress.status} ${pct}%`}
+                      </span>
+                      <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => u.controller.abort()} aria-label="Cancel upload">
+                        <X className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {showMkdir && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setShowMkdir(false)}>
+                <div className="w-80 rounded-2xl bg-background p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+                  <p className="font-medium mb-3">New folder in {path}</p>
+                  <Input autoFocus value={mkdirName} onChange={(e) => setMkdirName(e.target.value)} placeholder="Folder name" onKeyDown={(e) => e.key === "Enter" && doMkdir()} />
+                  <div className="mt-4 flex justify-end gap-2">
+                    <Button variant="outline" size="sm" onClick={() => setShowMkdir(false)}>Cancel</Button>
+                    <Button size="sm" onClick={doMkdir} disabled={!mkdirName.trim()}>Create</Button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {confirmDelete && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setConfirmDelete(false)}>
+                <div className="w-96 rounded-2xl bg-background p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+                  <p className="font-medium">Delete {selected.size} item{selected.size === 1 ? "" : "s"}?</p>
+                  <p className="mt-1 text-sm text-muted-foreground">This cannot be undone. Copyparty keeps no trash bin.</p>
+                  <ul className="mt-3 max-h-32 overflow-auto rounded-xl bg-muted/50 p-3 text-sm">
+                    {[...selected].map((n) => <li key={n} className="truncate">{n}</li>)}
+                  </ul>
+                  <div className="mt-4 flex justify-end gap-2">
+                    <Button variant="outline" size="sm" onClick={() => setConfirmDelete(false)}>Cancel</Button>
+                    <Button variant="destructive" size="sm" onClick={doDelete}>Delete</Button>
+                  </div>
+                </div>
+              </div>
+            )}
           </main>
         </div>
       </div>

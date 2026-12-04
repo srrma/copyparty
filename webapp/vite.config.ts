@@ -16,15 +16,24 @@ function copypartyProxy(): Plugin {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const url = req.url ?? ''
-        if (!url.includes('?ls')) return next()
+        // forward API traffic: ?ls listings plus all mutations
+        // (uploads, mkdir, delete). Vite assets are GET only.
+        if (!url.includes('?ls') && req.method === 'GET') return next()
         const target = new URL(url, backend)
+        const headers = { ...req.headers, host: target.host };
+        // Drop Origin: copyparty rejects mutating requests whose
+        // Origin doesn't match Host, and the proxy is trusted
+        // (dev-only). Without it the request is treated as
+        // same-origin by the backend.
+        delete headers.origin;
+        delete headers.referer;
         const proxy = http.request(
           {
             hostname: target.hostname,
             port: target.port || 80,
             path: target.pathname + target.search,
             method: req.method,
-            headers: { ...req.headers, host: target.host },
+            headers,
           },
           (upstream) => {
             res.writeHead(upstream.statusCode ?? 502, upstream.headers)
