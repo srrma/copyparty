@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
-  Clock,
   Folder,
   FileText,
   FileImage,
@@ -11,19 +10,13 @@ import {
   FileArchive,
   FileCode,
   File,
-  HardDrive,
   Home,
   LayoutGrid,
   List,
   Search,
-  Settings,
-  Star,
   Trash2,
   Upload,
-  Users,
-  Plus,
   MoreVertical,
-  Bell,
   X,
   Moon,
   Sun,
@@ -31,7 +24,6 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   DropdownMenu,
@@ -49,28 +41,6 @@ interface ActiveUpload {
   progress: UploadProgress;
   controller: AbortController;
 }
-
-const MOCK_FILES: LsEntry[] = [
-  { name: "Documents", href: "Documents/", sz: 0, ext: "---", dt: "2026-12-03 10:00:00", ts: 0, isDir: true, tags: {} },
-  { name: "Photos", href: "Photos/", sz: 0, ext: "---", dt: "2026-12-01 10:00:00", ts: 0, isDir: true, tags: {} },
-  { name: "q4-report.pdf", href: "q4-report.pdf", sz: 2_500_000, ext: "pdf", dt: "2026-12-04 09:14:00", ts: 0, isDir: false, tags: {} },
-  { name: "IMG_2041.jpg", href: "IMG_2041.jpg", sz: 8_500_000, ext: "jpg", dt: "2026-12-03 18:02:00", ts: 0, isDir: false, tags: {} },
-  { name: "demo.mp4", href: "demo.mp4", sz: 432_000_000, ext: "mp4", dt: "2026-12-02 10:00:00", ts: 0, isDir: false, tags: {} },
-  { name: "podcast-ep3.mp3", href: "podcast-ep3.mp3", sz: 40_000_000, ext: "mp3", dt: "2026-11-28 10:00:00", ts: 0, isDir: false, tags: {} },
-  { name: "backup-2026.zip", href: "backup-2026.zip", sz: 1_260_000_000, ext: "zip", dt: "2026-11-25 10:00:00", ts: 0, isDir: false, tags: {} },
-  { name: "app.tsx", href: "app.tsx", sz: 12_000, ext: "tsx", dt: "2026-12-04 10:00:00", ts: 0, isDir: false, tags: {} },
-  { name: "notes.md", href: "notes.md", sz: 4_000, ext: "md", dt: "2026-12-04 10:00:00", ts: 0, isDir: false, tags: {} },
-  { name: "Shared folder", href: "Shared folder/", sz: 0, ext: "---", dt: "2026-11-30 10:00:00", ts: 0, isDir: true, tags: {} },
-];
-
-const NAV = [
-  { id: "home", label: "Home", icon: Home },
-  { id: "my", label: "My Drive", icon: HardDrive, active: true },
-  { id: "shared", label: "Shared with me", icon: Users },
-  { id: "recent", label: "Recent", icon: Clock },
-  { id: "starred", label: "Starred", icon: Star },
-  { id: "trash", label: "Trash", icon: Trash2 },
-];
 
 const KIND_ICON: Record<string, typeof FileText> = {
   folder: Folder,
@@ -95,7 +65,7 @@ const KIND_COLOR: Record<string, string> = {
 };
 
 function fmtDate(dt: string): string {
-  if (!dt) return "—";
+  if (!dt) return "-";
   const m = dt.match(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})/);
   if (m) return `${m[1]} ${m[2]}`;
   return dt;
@@ -139,14 +109,19 @@ export default function App() {
     return () => ac.abort();
   }, [path, load]);
 
-  const usingMock = error !== null && data === null;
-  // Volumes at root come back as dirs; inside a volume dirs are folders.
   const isRoot = path === "/" || path === "";
+  const [sortKey, setSortKey] = useState<"name" | "size" | "modified">("name");
   const entries: LsEntry[] = useMemo(() => {
-    if (data) return [...data.dirs, ...data.files];
-    if (error) return MOCK_FILES;
-    return [];
-  }, [data, error]);
+    if (!data) return [];
+    const base = [...data.dirs, ...data.files];
+    const byName = (a: LsEntry, b: LsEntry) => a.name.localeCompare(b.name);
+    return base.sort((a, b) => {
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      if (sortKey === "size") return b.sz - a.sz;
+      if (sortKey === "modified") return b.ts - a.ts;
+      return byName(a, b);
+    });
+  }, [data, sortKey]);
 
   const filtered = useMemo(
     () => entries.filter((f) => f.name.toLowerCase().includes(query.toLowerCase())),
@@ -260,17 +235,13 @@ export default function App() {
       <div className="flex min-h-screen flex-col bg-background text-foreground">
         <header className="flex h-14 items-center gap-4 border-b px-4">
           <div className="flex items-center gap-2 w-56 shrink-0">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground font-semibold">
-              C
-            </div>
             <span className="font-semibold tracking-tight">copyparty</span>
-            <Badge variant="secondary" className="ml-1">new UI</Badge>
           </div>
 
           <div className="relative flex-1 max-w-xl mx-auto">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
-              placeholder="Search in Drive"
+              placeholder="Search files"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               className="pl-9 rounded-full bg-muted/60 border-transparent focus-visible:bg-background"
@@ -278,9 +249,6 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            <Button variant="ghost" size="icon" aria-label="Notifications">
-              <Bell className="h-4 w-4" />
-            </Button>
             <Button
               variant="ghost"
               size="icon"
@@ -289,53 +257,45 @@ export default function App() {
             >
               {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </Button>
-            <Button variant="ghost" size="icon" aria-label="Settings">
-              <Settings className="h-4 w-4" />
-            </Button>
-            <div className="ml-2 h-8 w-8 rounded-full bg-primary/90 text-primary-foreground flex items-center justify-center text-xs font-semibold">
-              {(data?.acct ?? "?").slice(0, 1).toUpperCase()}
-            </div>
           </div>
         </header>
 
         <div className="flex flex-1 min-h-0">
-          <aside className="w-60 shrink-0 border-r p-3 hidden md:block">
-            <Button className="w-full justify-start gap-2 rounded-full px-4 mb-3">
-              <Plus className="h-4 w-4" /> New
-            </Button>
-            <nav className="space-y-0.5">
-              {NAV.map((item) => (
-                <button
-                  key={item.id}
-                  className={cn(
-                    "flex w-full items-center gap-3 rounded-full px-3 py-2 text-sm text-left hover:bg-accent",
-                    item.active && "bg-primary/10 text-primary font-medium",
-                  )}
-                >
-                  <item.icon className="h-4 w-4 shrink-0" />
-                  {item.label}
-                  {item.id === "my" && <ChevronDown className="h-3 w-3 ml-auto" />}
-                </button>
-              ))}
+          <aside className="w-60 shrink-0 border-r p-3 hidden md:flex md:flex-col">
+            <nav className="space-y-0.5" aria-label="Places">
+              <button
+                onClick={() => setPath("/")}
+                className={cn(
+                  "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-left hover:bg-accent",
+                  isRoot && "bg-primary/10 text-primary font-medium",
+                )}
+              >
+                <Home className="h-4 w-4 shrink-0" />
+                Home
+              </button>
             </nav>
 
             {data && data.dirs.length > 0 && (
               <>
-                <p className="px-3 pt-5 pb-1 text-xs font-medium text-muted-foreground">Volumes</p>
+                <p className="px-3 pt-5 pb-1 text-xs font-medium text-muted-foreground">Folders</p>
                 <div className="space-y-0.5">
                   {data.dirs.slice(0, 10).map((d) => (
                     <button
                       key={d.name}
                       onClick={() => setPath("/" + encodeURIComponent(d.name) + "/")}
-                      className="flex w-full items-center gap-3 rounded-full px-3 py-1.5 text-sm text-muted-foreground hover:bg-accent pl-6"
+                      className="flex w-full items-center gap-3 rounded-lg px-3 py-1.5 text-sm text-muted-foreground hover:bg-accent"
                     >
-                      <ChevronRight className="h-3 w-3" />
                       <Folder className="h-4 w-4 text-amber-500" />
                       <span className="truncate">{d.name}</span>
                     </button>
                   ))}
                 </div>
               </>
+            )}
+            {data?.srvinf && (
+              <p className="mt-auto px-3 pt-6 text-xs text-muted-foreground">
+                {data.srvinf.replace(/<[^>]+>/g, "").replace(/\/\/>/g, " ")}
+              </p>
             )}
           </aside>
 
@@ -371,10 +331,8 @@ export default function App() {
             )}
             {error && (
               <div className="mx-6 mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm">
-                Backend unreachable ({error}). {usingMock ? "Showing demo files. Start copyparty and reload." : `Failed to load ${path}.`}
-                {!usingMock && (
-                  <button className="ml-2 underline" onClick={() => load(path)}>Retry</button>
-                )}
+                Cannot reach the server.
+                <button className="ml-2 underline" onClick={() => load(path)}>Retry</button>
               </div>
             )}
 
@@ -416,15 +374,15 @@ export default function App() {
                     <LayoutGrid className="h-4 w-4" />
                   </Button>
                 </div>
-                <Button variant="ghost" size="sm" className="text-muted-foreground">
-                  Name <ChevronDown className="h-3 w-3" />
+                <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setSortKey((k) => (k === "name" ? "size" : k === "size" ? "modified" : "name"))}>
+                  {sortKey === "name" ? "Name" : sortKey === "size" ? "Size" : "Modified"} <ChevronDown className="h-3 w-3" />
                 </Button>
               </div>
             </div>
 
             <div className="px-6 pb-2 flex items-center gap-1 text-sm">
               <button className="text-muted-foreground hover:underline" onClick={() => crumbTo(0)}>
-                {isRoot ? "Volumes" : "My Drive"}
+                Home
               </button>
               {crumbs.map((c, i) => (
                 <span key={i} className="flex items-center gap-1">
@@ -448,7 +406,7 @@ export default function App() {
 
             <div className="flex-1 overflow-auto px-6 pb-6">
               {view === "list" ? (
-                <div className="rounded-2xl border overflow-hidden">
+                <div className="rounded-lg border overflow-hidden">
                   <div className="grid grid-cols-[2rem_1fr_12rem_6rem_2rem] items-center gap-2 border-b bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                     <Checkbox
                       checked={selected.size > 0 && selected.size === filtered.length}
@@ -470,14 +428,18 @@ export default function App() {
                     return (
                       <div
                         key={f.name}
+                        tabIndex={0}
+                        role="button"
+                        aria-label={f.name}
+                        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (f.isDir) open(f); else toggle(f.name); } }}
                         className={cn(
-                          "grid grid-cols-[2rem_1fr_12rem_6rem_2rem] items-center gap-2 px-3 py-2.5 border-b last:border-0 text-sm hover:bg-accent/60",
+                          "grid grid-cols-[2rem_1fr_12rem_6rem_2rem] items-center gap-2 px-3 py-2.5 border-b last:border-0 text-sm hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:bg-accent/60",
                           f.isDir && "cursor-pointer",
                           isSel && "bg-primary/10",
                         )}
                         onClick={(e) => { e.stopPropagation(); if (f.isDir) open(f); else toggle(f.name); }}
                       >
-                        <span onClick={(e) => e.stopPropagation()} className="flex items-center">
+                        <span onClick={(e) => e.stopPropagation()} className="flex items-center p-2 -m-2">
                           <Checkbox checked={isSel} onCheckedChange={() => toggle(f.name)} />
                         </span>
                         <span className="flex items-center gap-3 min-w-0">
@@ -485,10 +447,10 @@ export default function App() {
                           <span className="truncate font-medium">{f.name}</span>
                         </span>
                         <span className="text-muted-foreground truncate">{fmtDate(f.dt)}</span>
-                        <span className="text-muted-foreground text-right">{f.isDir ? "—" : humansize(f.sz)}</span>
+                        <span className="text-muted-foreground text-right">{f.isDir ? "-" : humansize(f.sz)}</span>
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={(e) => e.stopPropagation()}>
+                          <Button variant="ghost" size="icon" className="h-11 w-11 md:h-7 md:w-7" onClick={(e) => e.stopPropagation()} aria-label="File actions">
                               <MoreVertical className="h-4 w-4" />
                             </Button>
                           </DropdownMenuTrigger>
@@ -496,9 +458,11 @@ export default function App() {
                             <DropdownMenuItem onClick={() => f.isDir ? open(f) : undefined}>
                               {f.isDir ? "Open" : "Open file"}
                             </DropdownMenuItem>
-                            <DropdownMenuItem>Share</DropdownMenuItem>
-                            <DropdownMenuItem>Rename</DropdownMenuItem>
-                            <DropdownMenuItem>Download</DropdownMenuItem>
+                              <DropdownMenuItem asChild>
+                                <a href={(path.endsWith("/") ? path : path + "/") + encodeURIComponent(f.name)} target="_blank" rel="noreferrer">
+                                  Download
+                                </a>
+                              </DropdownMenuItem>
                             <DropdownMenuItem onClick={() => { setSelected(new Set([f.name])); setConfirmDelete(true); }}>Move to trash</DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
@@ -517,9 +481,13 @@ export default function App() {
                     return (
                       <div
                         key={f.name}
+                        tabIndex={0}
+                        role="button"
+                        aria-label={f.name}
+                        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (f.isDir) open(f); else toggle(f.name); } }}
                         onClick={() => (f.isDir ? open(f) : toggle(f.name))}
                         className={cn(
-                          "rounded-2xl border p-3 hover:bg-accent/50",
+                          "rounded-lg border p-3 hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                           f.isDir && "cursor-pointer",
                           selected.has(f.name) && "bg-primary/10 border-primary/30",
                         )}
@@ -562,8 +530,8 @@ export default function App() {
             )}
 
             {showMkdir && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setShowMkdir(false)}>
-                <div className="w-80 rounded-2xl bg-background p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setShowMkdir(false)} onKeyDown={(e) => e.key === "Escape" && setShowMkdir(false)} tabIndex={-1}>
+                <div className="w-80 rounded-lg bg-background p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
                   <p className="font-medium mb-3">New folder in {path}</p>
                   <Input autoFocus value={mkdirName} onChange={(e) => setMkdirName(e.target.value)} placeholder="Folder name" onKeyDown={(e) => e.key === "Enter" && doMkdir()} />
                   <div className="mt-4 flex justify-end gap-2">
@@ -575,8 +543,8 @@ export default function App() {
             )}
 
             {confirmDelete && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setConfirmDelete(false)}>
-                <div className="w-96 rounded-2xl bg-background p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setConfirmDelete(false)} onKeyDown={(e) => e.key === "Escape" && setConfirmDelete(false)} tabIndex={-1}>
+                <div className="w-96 rounded-lg bg-background p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
                   <p className="font-medium">Delete {selected.size} item{selected.size === 1 ? "" : "s"}?</p>
                   <p className="mt-1 text-sm text-muted-foreground">This cannot be undone. Copyparty keeps no trash bin.</p>
                   <ul className="mt-3 max-h-32 overflow-auto rounded-xl bg-muted/50 p-3 text-sm">
