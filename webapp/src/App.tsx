@@ -766,13 +766,16 @@ export default function App() {
                   {selEntries.length === 1 && ctxEntry && (
                     <>
                       <ContextMenuItem onSelect={() => ctxEntry.isDir ? open(ctxEntry) : window.open(dlOf(ctxEntry), "_blank", "noreferrer")}>
-                        Open
+                        {ctxEntry.isDir ? "Open" : kindOf(ctxEntry) === "image" ? "Preview" : "Open"}
                       </ContextMenuItem>
                       <ContextMenuItem asChild>
                         <a href={ctxEntry.isDir ? zipOf(ctxEntry) : dlOf(ctxEntry)} target="_blank" rel="noreferrer">
                           {ctxEntry.isDir ? "Download (ZIP)" : "Download"}
                         </a>
                       </ContextMenuItem>
+                      {!ctxEntry.isDir && (
+                        <ContextMenuItem onSelect={() => navigator.clipboard.writeText(location.origin + dlOf(ctxEntry))}>Copy link</ContextMenuItem>
+                      )}
                       <ContextMenuSeparator />
                     </>
                   )}
