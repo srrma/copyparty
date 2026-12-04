@@ -139,6 +139,10 @@ web/ui.css
 web/up2k.js
 web/util.js
 web/wopi.html
+web/app/index.html
+web/app/assets/index.js
+web/app/assets/index.css
+web/app/favicon.svg
 """
 RES = set(zs.strip().split("\n"))
 RESM = {

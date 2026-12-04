@@ -54,6 +54,17 @@ function copypartyProxy(): Plugin {
 export default defineConfig({
   base: './',
   plugins: [react(), tailwindcss(), copypartyProxy()],
+  // stable filenames: copyparty's resource manifest (RES) lists
+  // files by name, so hashed names would break serving.
+  build: {
+    rollupOptions: {
+      output: {
+        entryFileNames: 'assets/index.js',
+        chunkFileNames: 'assets/[name].js',
+        assetFileNames: 'assets/[name].[ext]',
+      },
+    },
+  },
   resolve: {
     alias: {
       '@': new URL('./src', import.meta.url).pathname,

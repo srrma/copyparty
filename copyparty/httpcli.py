@@ -1435,6 +1435,20 @@ class HttpCli(object):
             if "%" in self.req:
                 self.log(" `-- %r" % (self.vpath,))
 
+        # modern web app (built from webapp/ into web/app/)
+        if self.vpath == "app" or self.vpath.startswith("app/"):
+            rel = self.vpath[3:].lstrip("/")
+            if rel in ("", "index.html"):
+                rel = "index.html"
+            res_path = "web/app/" + rel
+            if res_path in RES:
+                ap = self.E.mod_ + res_path
+                if bos.path.exists(ap) or bos.path.exists(ap + ".gz"):
+                    return self.tx_file("oh_g", ap)
+                else:
+                    return self.tx_res(res_path)
+            return self.tx_404()
+
         # "embedded" resources
         if self.vpath.startswith(".cpr"):
             if self.vpath.startswith(".cpr/ico/"):
