@@ -22,6 +22,7 @@ import {
   Moon,
   Sun,
   Check,
+  User,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -44,6 +45,7 @@ import { fetchLs, humansize, kindOf, searchFiles, splitPath, type LsEntry, type 
 import { deleteItem, mkdir as apiMkdir, uploadFile, type UploadProgress } from "@/lib/upload";
 import { copyItem, moveItem, renameItem } from "@/lib/ops";
 import { createShare, randomShareKey } from "@/lib/share";
+import { login, logout } from "@/lib/auth";
 
 interface ActiveUpload {
   id: string;
@@ -111,6 +113,11 @@ export default function App() {
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [shareError, setShareError] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
+  const [loginOpen, setLoginOpen] = useState(false);
+  const [loginU, setLoginU] = useState("");
+  const [loginP, setLoginP] = useState("");
+  const [loginErr, setLoginErr] = useState<string | null>(null);
+  const [loggingIn, setLoggingIn] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const uploadsRef = useRef<ActiveUpload[]>([]);
 
@@ -359,6 +366,32 @@ export default function App() {
     }
   }
 
+  async function doLogin() {
+    if (!loginP) return;
+    setLoggingIn(true);
+    setLoginErr(null);
+    try {
+      await login(loginU.trim(), loginP);
+      setLoginOpen(false);
+      setLoginP("");
+      await load(path);
+    } catch (e) {
+      setLoginErr(e instanceof Error ? e.message : "login failed");
+    } finally {
+      setLoggingIn(false);
+    }
+  }
+
+  async function doLogout() {
+    try {
+      await logout();
+      setLoginOpen(false);
+      await load(path);
+    } catch (e) {
+      setOpError(e instanceof Error ? e.message : "logout failed");
+    }
+  }
+
   async function doMkdir() {
     const name = mkdirName.trim();
     if (!name) return;
@@ -410,6 +443,16 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={data?.acct && data.acct !== "*" ? `Account ${data.acct}` : "Log in"}
+              onClick={() => { setLoginErr(null); setLoginOpen(true); }}
+              className="gap-1.5"
+            >
+              <User className="h-4 w-4" />
+              {data?.acct && data.acct !== "*" ? data.acct : "Log in"}
+            </Button>
             <Button
               variant="ghost"
               size="icon"
@@ -772,6 +815,38 @@ export default function App() {
                     </div>
                   );
                 })}
+              </div>
+            )}
+
+            {loginOpen && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setLoginOpen(false)} onKeyDown={(e) => e.key === "Escape" && setLoginOpen(false)} tabIndex={-1}>
+                <div className="w-80 rounded-lg bg-background p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+                  {data?.acct && data.acct !== "*" ? (
+                    <>
+                      <p className="font-medium">Signed in as {data.acct}</p>
+                      <p className="mt-1 text-sm text-muted-foreground">Permissions: {data.perms.join(", ") || "none"}</p>
+                      <div className="mt-4 flex justify-end gap-2">
+                        <Button variant="outline" size="sm" onClick={() => setLoginOpen(false)}>Close</Button>
+                        <Button size="sm" onClick={doLogout}>Log out</Button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <p className="font-medium">Log in</p>
+                      <label className="mt-3 block text-sm text-muted-foreground">Username
+                        <Input autoFocus value={loginU} onChange={(e) => setLoginU(e.target.value)} className="mt-1" />
+                      </label>
+                      <label className="mt-3 block text-sm text-muted-foreground">Password
+                        <Input type="password" value={loginP} onChange={(e) => setLoginP(e.target.value)} onKeyDown={(e) => e.key === "Enter" && doLogin()} className="mt-1" />
+                      </label>
+                      {loginErr && <p className="mt-2 text-sm text-destructive">{loginErr}</p>}
+                      <div className="mt-4 flex justify-end gap-2">
+                        <Button variant="outline" size="sm" onClick={() => setLoginOpen(false)}>Cancel</Button>
+                        <Button size="sm" disabled={loggingIn || !loginP} onClick={doLogin}>Log in</Button>
+                      </div>
+                    </>
+                  )}
+                </div>
               </div>
             )}
 
