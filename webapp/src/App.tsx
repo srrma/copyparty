@@ -32,6 +32,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import { cn } from "@/lib/utils";
 import { fetchLs, humansize, kindOf, searchFiles, splitPath, type LsEntry, type LsResult } from "@/lib/api";
 import { deleteItem, mkdir as apiMkdir, uploadFile, type UploadProgress } from "@/lib/upload";
@@ -573,9 +580,12 @@ export default function App() {
                     const Icon = KIND_ICON[kind] ?? File;
                     const id = inSearch ? f.href : f.name;
                     const isSel = selected.has(id);
+                    const selOne = () => setSelected(new Set([id]));
+                    const dlHref = inSearch ? "/" + f.href : (path.endsWith("/") ? path : path + "/") + encodeURIComponent(f.name);
                     return (
+                      <ContextMenu key={id}>
+                      <ContextMenuTrigger asChild onContextMenu={() => { if (!selected.has(id)) selOne(); }}>
                       <div
-                        key={id}
                         tabIndex={0}
                         role="button"
                         aria-label={f.name}
@@ -617,10 +627,25 @@ export default function App() {
                             <DropdownMenuItem onClick={() => { setSelected(new Set([f.name])); if (canMove) { setRenameName(f.name); setRenameOpen(true); } }}>Rename</DropdownMenuItem>
                             <DropdownMenuItem onClick={() => { setSelected(new Set([f.name])); setPicker({ mode: "move", target: "/" }); }}>Move to…</DropdownMenuItem>
                             <DropdownMenuItem onClick={() => { setSelected(new Set([f.name])); setPicker({ mode: "copy", target: "/" }); }}>Copy to…</DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => { setSelected(new Set([f.name])); setConfirmDelete(true); }}>Move to trash</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { selOne(); setConfirmDelete(true); }}>Move to trash</DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </div>
+                      </ContextMenuTrigger>
+                      <ContextMenuContent>
+                        <ContextMenuItem onSelect={() => f.isDir ? open(f) : undefined}>{f.isDir ? "Open" : "Open file"}</ContextMenuItem>
+                        <ContextMenuItem asChild>
+                          <a href={dlHref} target="_blank" rel="noreferrer">Download</a>
+                        </ContextMenuItem>
+                        <ContextMenuSeparator />
+                        <ContextMenuItem disabled={!canMove} onSelect={() => { selOne(); setRenameName(f.name); setRenameOpen(true); }}>Rename</ContextMenuItem>
+                        <ContextMenuItem disabled={!canMove} onSelect={() => { selOne(); setPicker({ mode: "move", target: "/" }); }}>Move to…</ContextMenuItem>
+                        <ContextMenuItem disabled={!canMove} onSelect={() => { selOne(); setPicker({ mode: "copy", target: "/" }); }}>Copy to…</ContextMenuItem>
+                        <ContextMenuItem onSelect={() => { selOne(); openShareDialog(); }}>Share</ContextMenuItem>
+                        <ContextMenuSeparator />
+                        <ContextMenuItem disabled={!canDelete} onSelect={() => { selOne(); setConfirmDelete(true); }}>Move to trash</ContextMenuItem>
+                      </ContextMenuContent>
+                      </ContextMenu>
                     );
                   })}
                   {!loading && filtered.length === 0 && (
@@ -632,18 +657,22 @@ export default function App() {
                   {filtered.map((f) => {
                     const kind = kindOf(f);
                     const Icon = KIND_ICON[kind] ?? File;
+                    const id = inSearch ? f.href : f.name;
+                    const selOne = () => setSelected(new Set([id]));
+                    const dlHref = inSearch ? "/" + f.href : (path.endsWith("/") ? path : path + "/") + encodeURIComponent(f.name);
                     return (
+                      <ContextMenu key={id}>
+                      <ContextMenuTrigger asChild onContextMenu={() => { if (!selected.has(id)) selOne(); }}>
                       <div
-                        key={f.name}
                         tabIndex={0}
                         role="button"
                         aria-label={f.name}
-                        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (f.isDir) open(f); else toggle(f.name); } }}
-                        onClick={() => (f.isDir ? open(f) : toggle(f.name))}
+                        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (f.isDir) open(f); else toggle(id); } }}
+                        onClick={() => (f.isDir ? open(f) : toggle(id))}
                         className={cn(
                           "rounded-lg border p-3 hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                           f.isDir && "cursor-pointer",
-                          selected.has(f.name) && "bg-primary/10 border-primary/30",
+                          selected.has(id) && "bg-primary/10 border-primary/30",
                         )}
                       >
                         <div className="flex aspect-[4/3] items-center justify-center rounded-xl bg-muted/60">
@@ -652,6 +681,21 @@ export default function App() {
                         <p className="mt-2 truncate text-sm font-medium">{f.name}</p>
                         <p className="text-xs text-muted-foreground">{fmtDate(f.dt)}</p>
                       </div>
+                      </ContextMenuTrigger>
+                      <ContextMenuContent>
+                        <ContextMenuItem onSelect={() => f.isDir ? open(f) : undefined}>{f.isDir ? "Open" : "Open file"}</ContextMenuItem>
+                        <ContextMenuItem asChild>
+                          <a href={dlHref} target="_blank" rel="noreferrer">Download</a>
+                        </ContextMenuItem>
+                        <ContextMenuSeparator />
+                        <ContextMenuItem disabled={!canMove} onSelect={() => { selOne(); setRenameName(f.name); setRenameOpen(true); }}>Rename</ContextMenuItem>
+                        <ContextMenuItem disabled={!canMove} onSelect={() => { selOne(); setPicker({ mode: "move", target: "/" }); }}>Move to…</ContextMenuItem>
+                        <ContextMenuItem disabled={!canMove} onSelect={() => { selOne(); setPicker({ mode: "copy", target: "/" }); }}>Copy to…</ContextMenuItem>
+                        <ContextMenuItem onSelect={() => { selOne(); openShareDialog(); }}>Share</ContextMenuItem>
+                        <ContextMenuSeparator />
+                        <ContextMenuItem disabled={!canDelete} onSelect={() => { selOne(); setConfirmDelete(true); }}>Move to trash</ContextMenuItem>
+                      </ContextMenuContent>
+                      </ContextMenu>
                     );
                   })}
                 </div>
