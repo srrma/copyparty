@@ -16,9 +16,14 @@ function copypartyProxy(): Plugin {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const url = req.url ?? ''
-        // forward API traffic: ?ls listings, ?shares, plus all
-        // mutations (uploads, mkdir, delete). Vite assets are GET only.
-        if (!url.includes('?ls') && !url.includes('?shares') && req.method === 'GET') return next()
+        // forward API traffic: ?ls listings, ?shares, ?th= thumbnails,
+        // file downloads and previews (extension-looking paths), plus
+        // all mutations (uploads, mkdir, delete). Vite assets are GET only.
+        const path = url.split('?')[0]
+        // never proxy Vite's own module graph
+        if (path.startsWith('/src/') || path.startsWith('/@') || path.startsWith('/node_modules/')) return next()
+        const looksLikeFile = /\.(jpe?g|png|gif|webp|svg|heic|avif|bmp|tiff?|txt|md|log|csv|pdf|mp4|webm|mov|mkv|avi|mp3|wav|ogg|flac|m4a|zip|tar|gz|7z|rar|js|ts|py|json|html|css|xml)$/i.test(path)
+        if (!url.includes('?ls') && !url.includes('?shares') && !url.includes('?th=') && !looksLikeFile && req.method === 'GET') return next()
         const target = new URL(url, backend)
         const headers = { ...req.headers, host: target.host };
         // Drop Origin: copyparty rejects mutating requests whose

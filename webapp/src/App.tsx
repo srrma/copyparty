@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
+  Download,
+  ExternalLink,
   Folder,
   FileText,
   FileImage,
@@ -22,6 +25,7 @@ import {
   Moon,
   Sun,
   Check,
+  Link2,
   User,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -41,7 +45,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { cn } from "@/lib/utils";
-import { fetchLs, humansize, kindOf, searchFiles, splitPath, type LsEntry, type LsResult } from "@/lib/api";
+import { canThumb, fetchLs, humansize, kindOf, previewKindOf, searchFiles, splitPath, thumbUrl, type LsEntry, type LsResult, type PreviewKind } from "@/lib/api";
 import { deleteItem, mkdir as apiMkdir, uploadFile, type UploadProgress } from "@/lib/upload";
 import { copyItem, moveItem, renameItem } from "@/lib/ops";
 import { createShare, randomShareKey } from "@/lib/share";
@@ -84,6 +88,12 @@ function fmtDate(dt: string): string {
   return dt;
 }
 
+function Thumb({ src, alt, className, fallback }: { src: string; alt: string; className?: string; fallback: React.ReactNode }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <>{fallback}</>;
+  return <img src={src} alt={alt} loading="lazy" decoding="async" onError={() => setFailed(true)} className={className} />;
+}
+
 export default function App() {
   const [view, setView] = useState<"list" | "grid">("list");
   const [dark, setDark] = useState(false);
@@ -122,6 +132,9 @@ export default function App() {
   const [sharesOpen, setSharesOpen] = useState(false);
   const [shares, setShares] = useState<Share[]>([]);
   const [sharesErr, setSharesErr] = useState<string | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [textBody, setTextBody] = useState<string | null>(null);
+  const [textErr, setTextErr] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const uploadsRef = useRef<ActiveUpload[]>([]);
 
@@ -201,11 +214,13 @@ export default function App() {
     const base = path.endsWith("/") ? path : path + "/";
     const next = base + encodeURIComponent(entry.name) + "/";
     setSelected(new Set());
+    setPreviewId(null);
     setPath(next.replace("//", "/"));
   }
 
   function crumbTo(n: number) {
     setSelected(new Set());
+    setPreviewId(null);
     setPath(n <= 0 ? "/" : "/" + crumbs.slice(0, n).join("/") + "/");
   }
 
@@ -235,6 +250,59 @@ export default function App() {
       setCtxRow(null);
     }
   }
+
+  // Preview modal: navigate within previewable files of the current list
+  const previewable: LsEntry[] = useMemo(
+    () => filtered.filter((f) => previewKindOf(f) !== null),
+    [filtered],
+  );
+  const previewEntry = previewId ? (previewable.find((f) => idOf(f) === previewId) ?? null) : null;
+  const previewKind: PreviewKind | null = previewEntry ? previewKindOf(previewEntry) : null;
+  const previewIdx = previewEntry ? previewable.findIndex((f) => idOf(f) === previewId) : -1;
+
+  function openPreview(entry: LsEntry) {
+    if (previewKindOf(entry) === null) {
+      window.open(dlOf(entry), "_blank", "noreferrer");
+      return;
+    }
+    setTextBody(null);
+    setTextErr(null);
+    setPreviewId(idOf(entry));
+  }
+
+  function stepPreview(delta: number) {
+    if (previewIdx < 0 || previewable.length < 2) return;
+    const next = previewable[(previewIdx + delta + previewable.length) % previewable.length];
+    setTextBody(null);
+    setTextErr(null);
+    setPreviewId(idOf(next));
+  }
+
+  const previewHref = previewEntry ? dlOf(previewEntry) : "";
+
+  useEffect(() => {
+    if (!previewId) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setPreviewId(null);
+      else if (e.key === "ArrowLeft") stepPreview(-1);
+      else if (e.key === "ArrowRight") stepPreview(1);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  useEffect(() => {
+    if (!previewEntry || previewKindOf(previewEntry) !== "text") return;
+    let cancelled = false;
+    fetch(previewHref, { credentials: "same-origin" })
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.text();
+      })
+      .then((t) => { if (!cancelled) setTextBody(t.length > 100000 ? t.slice(0, 100000) + "\n\n… (truncated)" : t); })
+      .catch((e) => { if (!cancelled) setTextErr(e instanceof Error ? e.message : "cannot load file"); });
+    return () => { cancelled = true; };
+  }, [previewId, previewEntry, previewHref]);
 
   function updateUpload(id: string, progress: UploadProgress) {
     setUploads((us) => us.map((u) => (u.id === id ? { ...u, progress } : u)));
@@ -681,7 +749,8 @@ export default function App() {
                         tabIndex={0}
                         role="button"
                         aria-label={f.name}
-                        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (f.isDir) open(f); else toggle(id); } }}
+                        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (f.isDir) open(f); else openPreview(f); } else if (e.key === " ") { e.preventDefault(); toggle(id); } }}
+                        onDoubleClick={() => { if (!f.isDir) openPreview(f); }}
                         className={cn(
                           "grid grid-cols-[2rem_1fr_12rem_6rem_2rem] items-center gap-2 px-3 py-2.5 border-b last:border-0 text-sm hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:bg-accent/60",
                           f.isDir && "cursor-pointer",
@@ -693,7 +762,11 @@ export default function App() {
                           <Checkbox checked={isSel} onCheckedChange={() => toggle(id)} />
                         </span>
                         <span className="flex items-center gap-3 min-w-0">
-                          <Icon className={cn("h-5 w-5 shrink-0", KIND_COLOR[kind])} />
+                          {canThumb(f) ? (
+                            <Thumb src={thumbUrl(dlHref)} alt="" className="h-8 w-8 shrink-0 rounded object-cover" fallback={<Icon className={cn("h-5 w-5 shrink-0", KIND_COLOR[kind])} />} />
+                          ) : (
+                            <Icon className={cn("h-5 w-5 shrink-0", KIND_COLOR[kind])} />
+                          )}
                           <span className="truncate font-medium">{f.name}</span>
                           {inSearch && f.href.includes("/") && (
                             <span className="truncate text-xs text-muted-foreground">/{f.href.slice(0, f.href.lastIndexOf("/"))}/</span>
@@ -708,6 +781,9 @@ export default function App() {
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
+                              {previewKindOf(f) !== null && (
+                                <DropdownMenuItem onClick={() => openPreview(f)}>Preview</DropdownMenuItem>
+                              )}
                               <DropdownMenuItem asChild>
                                 <a href={f.isDir ? zipOf(f) : dlHref} target="_blank" rel="noreferrer">
                                   {f.isDir ? "Download (ZIP)" : "Download"}
@@ -740,7 +816,8 @@ export default function App() {
                         tabIndex={0}
                         role="button"
                         aria-label={f.name}
-                        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (f.isDir) open(f); else toggle(id); } }}
+                        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (f.isDir) open(f); else openPreview(f); } else if (e.key === " ") { e.preventDefault(); toggle(id); } }}
+                        onDoubleClick={() => { if (!f.isDir) openPreview(f); }}
                         onClick={() => (f.isDir ? open(f) : toggle(id))}
                         className={cn(
                           "rounded-lg border p-3 hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -748,8 +825,12 @@ export default function App() {
                           selected.has(id) && "bg-primary/10 border-primary/30",
                         )}
                       >
-                        <div className="flex aspect-[4/3] items-center justify-center rounded-xl bg-muted/60">
-                          <Icon className={cn("h-10 w-10", KIND_COLOR[kind])} />
+                        <div className="flex aspect-[4/3] items-center justify-center overflow-hidden rounded-xl bg-muted/60">
+                          {canThumb(f) ? (
+                            <Thumb src={thumbUrl(dlOf(f))} alt="" className="h-full w-full object-cover" fallback={<Icon className={cn("h-10 w-10", KIND_COLOR[kind])} />} />
+                          ) : (
+                            <Icon className={cn("h-10 w-10", KIND_COLOR[kind])} />
+                          )}
                         </div>
                         <p className="mt-2 truncate text-sm font-medium">{f.name}</p>
                         <p className="text-xs text-muted-foreground">{fmtDate(f.dt)}</p>
@@ -765,8 +846,8 @@ export default function App() {
                 <>
                   {selEntries.length === 1 && ctxEntry && (
                     <>
-                      <ContextMenuItem onSelect={() => ctxEntry.isDir ? open(ctxEntry) : window.open(dlOf(ctxEntry), "_blank", "noreferrer")}>
-                        {ctxEntry.isDir ? "Open" : kindOf(ctxEntry) === "image" ? "Preview" : "Open"}
+                      <ContextMenuItem onSelect={() => ctxEntry.isDir ? open(ctxEntry) : openPreview(ctxEntry)}>
+                        {ctxEntry.isDir ? "Open" : previewKindOf(ctxEntry) !== null ? "Preview" : "Open"}
                       </ContextMenuItem>
                       <ContextMenuItem asChild>
                         <a href={ctxEntry.isDir ? zipOf(ctxEntry) : dlOf(ctxEntry)} target="_blank" rel="noreferrer">
@@ -844,6 +925,68 @@ export default function App() {
                     </div>
                   );
                 })}
+              </div>
+            )}
+
+            {previewEntry && previewKind && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={() => setPreviewId(null)}>
+                <div className="flex max-h-full w-[min(92vw,58rem)] flex-col rounded-lg bg-background shadow-xl" onClick={(e) => e.stopPropagation()}>
+                  <div className="flex items-center gap-2 border-b px-4 py-3">
+                    <p className="min-w-0 flex-1 truncate font-medium">{previewEntry.name}</p>
+                    <span className="shrink-0 text-xs text-muted-foreground">{humansize(previewEntry.sz)} · {fmtDate(previewEntry.dt)}</span>
+                    <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" asChild>
+                      <a href={dlOf(previewEntry)} target="_blank" rel="noreferrer" aria-label="Download"><Download className="h-4 w-4" /></a>
+                    </Button>
+                    <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" asChild>
+                      <a href={dlOf(previewEntry)} target="_blank" rel="noreferrer" aria-label="Open raw file"><ExternalLink className="h-4 w-4" /></a>
+                    </Button>
+                    <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={() => navigator.clipboard.writeText(location.origin + dlOf(previewEntry))} aria-label="Copy link">
+                      <Link2 className="h-4 w-4" />
+                    </Button>
+                    <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={() => setPreviewId(null)} aria-label="Close preview">
+                      <X className="h-4 w-4" />
+                    </Button>
+                  </div>
+                  <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-4">
+                    {previewKind === "image" && (
+                      <img src={dlOf(previewEntry)} alt={previewEntry.name} className="max-h-[65vh] max-w-full rounded object-contain" />
+                    )}
+                    {previewKind === "video" && (
+                      <video src={dlOf(previewEntry)} controls autoPlay className="max-h-[65vh] w-full rounded bg-black" />
+                    )}
+                    {previewKind === "audio" && (
+                      <div className="flex w-full max-w-md flex-col items-center gap-4 py-8">
+                        <FileAudio className="h-12 w-12 text-muted-foreground" />
+                        <audio src={dlOf(previewEntry)} controls autoPlay className="w-full" />
+                      </div>
+                    )}
+                    {previewKind === "pdf" && (
+                      <iframe src={dlOf(previewEntry)} title={previewEntry.name} className="h-[65vh] w-full rounded border" />
+                    )}
+                    {previewKind === "text" && (
+                      <div className="max-h-[65vh] w-full overflow-auto rounded-lg border bg-muted/40 p-4">
+                        {textErr ? (
+                          <p className="text-sm text-destructive">{textErr}</p>
+                        ) : textBody === null ? (
+                          <p className="text-sm text-muted-foreground animate-pulse">loading…</p>
+                        ) : (
+                          <pre className="whitespace-pre-wrap break-all font-mono text-xs leading-relaxed">{textBody}</pre>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  {previewable.length > 1 && (
+                    <div className="flex items-center justify-between border-t px-4 py-2">
+                      <Button variant="ghost" size="sm" onClick={() => stepPreview(-1)} aria-label="Previous file">
+                        <ChevronLeft className="h-4 w-4" /> Previous
+                      </Button>
+                      <span className="text-xs text-muted-foreground">{previewIdx + 1} / {previewable.length}</span>
+                      <Button variant="ghost" size="sm" onClick={() => stepPreview(1)} aria-label="Next file">
+                        Next <ChevronRight className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 

@@ -58,6 +58,38 @@ export function kindOf(entry: LsEntry): LsKind {
   return kindFor(entry.name);
 }
 
+export type PreviewKind = "image" | "video" | "audio" | "text" | "pdf";
+
+const IMAGE_EXTS = ["jpg", "jpeg", "png", "gif", "webp", "svg", "heic", "avif", "bmp", "tif", "tiff"];
+const VIDEO_EXTS = ["mp4", "mkv", "mov", "webm", "avi", "m4v"];
+const AUDIO_EXTS = ["mp3", "flac", "wav", "ogg", "m4a", "aac", "opus"];
+const TEXT_EXTS = ["txt", "md", "log", "csv", "tsv", "js", "ts", "tsx", "py", "json", "html", "css", "xml", "yml", "yaml", "toml", "sh", "rtf"];
+const THUMB_EXTS = ["jpg", "jpeg", "png", "gif", "webp", "heic", "avif", "bmp", "tif", "tiff", "mp4", "mkv", "mov", "webm", "avi", "m4v"];
+
+function extOf(name: string): string {
+  return (name.split(".").pop() ?? "").toLowerCase();
+}
+
+export function previewKindOf(entry: LsEntry): PreviewKind | null {
+  if (entry.isDir) return null;
+  const ext = extOf(entry.name);
+  if (IMAGE_EXTS.includes(ext)) return "image";
+  if (VIDEO_EXTS.includes(ext)) return "video";
+  if (AUDIO_EXTS.includes(ext)) return "audio";
+  if (ext === "pdf") return "pdf";
+  if (TEXT_EXTS.includes(ext)) return "text";
+  return null;
+}
+
+export function canThumb(entry: LsEntry): boolean {
+  if (entry.isDir) return false;
+  return THUMB_EXTS.includes(extOf(entry.name));
+}
+
+export function thumbUrl(href: string): string {
+  return href + (href.includes("?") ? "&" : "?") + "th=w";
+}
+
 function toEntry(raw: RawEntry, isDir: boolean): LsEntry | null {
   const href = typeof raw.href === "string" ? raw.href : "";
   const rawName = raw.name;
