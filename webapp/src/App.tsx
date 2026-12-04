@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Download,
   ExternalLink,
   Folder,
@@ -215,12 +216,14 @@ export default function App() {
     const next = base + encodeURIComponent(entry.name) + "/";
     setSelected(new Set());
     setPreviewId(null);
+    setQuery("");
     setPath(next.replace("//", "/"));
   }
 
   function crumbTo(n: number) {
     setSelected(new Set());
     setPreviewId(null);
+    setQuery("");
     setPath(n <= 0 ? "/" : "/" + crumbs.slice(0, n).join("/") + "/");
   }
 
@@ -356,18 +359,26 @@ export default function App() {
     return () => { cancelled = true; };
   }, [picker?.target, picker?.mode]);
 
+  function srcOf(f: LsEntry) {
+    return dlOf(f) + (f.isDir ? "/" : "");
+  }
+
+  function parentOf(f: LsEntry) {
+    if (!inSearch) return path;
+    const slash = f.href.lastIndexOf("/");
+    return slash >= 0 ? "/" + f.href.slice(0, slash + 1) : "/";
+  }
+
   async function doRename() {
     const name = renameName.trim();
-    const sel = [...selected];
-    if (!name || sel.length !== 1) return;
-    const entry = entries.find((e) => e.name === sel[0]);
-    if (!entry) return;
-    const base = path.endsWith("/") ? path : path + "/";
+    if (!name || selEntries.length !== 1) return;
+    const entry = selEntries[0];
     try {
-      await renameItem(base + encodeURIComponent(entry.name) + (entry.isDir ? "/" : ""), name, path);
+      await renameItem(srcOf(entry), name, parentOf(entry));
       setRenameOpen(false);
       setSelected(new Set());
       setOpError(null);
+      if (inSearch) setQuery("");
       await load(path);
     } catch (e) {
       setOpError(e instanceof Error ? e.message : "rename failed");
@@ -376,20 +387,17 @@ export default function App() {
 
   async function doPickerAct() {
     if (!picker) return;
-    const items = [...selected];
-    const base = path.endsWith("/") ? path : path + "/";
     try {
-      for (const name of items) {
-        const entry = entries.find((e) => e.name === name);
-        if (!entry) continue;
-        const src = base + encodeURIComponent(name) + (entry.isDir ? "/" : "");
-        const dst = (picker.target.endsWith("/") ? picker.target : picker.target + "/") + name;
+      for (const entry of selEntries) {
+        const src = srcOf(entry);
+        const dst = (picker.target.endsWith("/") ? picker.target : picker.target + "/") + entry.name;
         if (picker.mode === "move") await moveItem(src, dst);
         else await copyItem(src, dst);
       }
       setPicker(null);
       setSelected(new Set());
       setOpError(null);
+      if (inSearch) setQuery("");
       await load(path);
     } catch (e) {
       setOpError(e instanceof Error ? e.message : "failed");
@@ -407,13 +415,7 @@ export default function App() {
   }
 
   async function doShare() {
-    const vps: string[] = [];
-    const base = path.endsWith("/") ? path : path + "/";
-    for (const name of selected) {
-      const entry = entries.find((e) => e.name === name);
-      if (entry && entry.isDir) vps.push(base + name + "/");
-      else vps.push(base + name);
-    }
+    const vps = selEntries.map((entry) => (inSearch ? "/" + entry.href : dlOf(entry)) + (entry.isDir ? "/" : ""));
     const perms = [
       ...(sharePerms.read ? ["read"] : []),
       ...(sharePerms.write ? ["write"] : []),
@@ -498,17 +500,14 @@ export default function App() {
   }
 
   async function doDelete() {
-    const names = [...selected];
     try {
-      for (const name of names) {
-        const entry = entries.find((e) => e.name === name);
-        const base = path.endsWith("/") ? path : path + "/";
-        const itemPath = base + encodeURIComponent(name) + (entry?.isDir ? "/" : "");
-        await deleteItem(itemPath);
+      for (const entry of selEntries) {
+        await deleteItem(srcOf(entry));
       }
       setConfirmDelete(false);
       setSelected(new Set());
       setOpError(null);
+      if (inSearch) setQuery("");
       await load(path);
     } catch (e) {
       setOpError(e instanceof Error ? e.message : "delete failed");
@@ -527,10 +526,21 @@ export default function App() {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
               placeholder="Search files"
+              aria-label="Search files"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              className="pl-9 rounded-full bg-muted/60 border-transparent focus-visible:bg-background"
+              onKeyDown={(e) => { if (e.key === "Escape") setQuery(""); }}
+              className="pl-9 pr-9 rounded-full bg-muted/60 border-transparent focus-visible:bg-background"
             />
+            {query && (
+              <button
+                className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                onClick={() => setQuery("")}
+                aria-label="Clear search"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
@@ -580,7 +590,7 @@ export default function App() {
                   {data.dirs.slice(0, 10).map((d) => (
                     <button
                       key={d.name}
-                      onClick={() => setPath("/" + encodeURIComponent(d.name) + "/")}
+                      onClick={() => { const base = path.endsWith("/") ? path : path + "/"; setQuery(""); setPath(base + encodeURIComponent(d.name) + "/"); }}
                       className="flex w-full items-center gap-3 rounded-lg px-3 py-1.5 text-sm text-muted-foreground hover:bg-accent"
                     >
                       <Folder className="h-4 w-4 text-amber-500" />
@@ -647,7 +657,7 @@ export default function App() {
                     <Check className="h-4 w-4" /> {selected.size} selected
                   </span>
                   {selected.size === 1 && (
-                    <Button size="sm" variant="outline" disabled={!canMove} onClick={() => { setRenameName([...selected][0]); setRenameOpen(true); }}>
+                    <Button size="sm" variant="outline" disabled={!canMove} onClick={() => { if (selEntries[0]) setRenameName(selEntries[0].name); setRenameOpen(true); }}>
                       Rename
                     </Button>
                   )}
@@ -673,6 +683,7 @@ export default function App() {
                     className="h-7 w-7 rounded-full"
                     onClick={() => setView("list")}
                     aria-label="List view"
+                    aria-pressed={view === "list"}
                   >
                     <List className="h-4 w-4" />
                   </Button>
@@ -682,12 +693,13 @@ export default function App() {
                     className="h-7 w-7 rounded-full"
                     onClick={() => setView("grid")}
                     aria-label="Grid view"
+                    aria-pressed={view === "grid"}
                   >
                     <LayoutGrid className="h-4 w-4" />
                   </Button>
                 </div>
-                <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setSortKey((k) => (k === "name" ? "size" : k === "size" ? "modified" : "name"))}>
-                  {sortKey === "name" ? "Name" : sortKey === "size" ? "Size" : "Modified"} <ChevronDown className="h-3 w-3" />
+                <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setSortKey((k) => (k === "name" ? "size" : k === "size" ? "modified" : "name"))} aria-label={`Sort by ${sortKey}. Activate to change sort order.`}>
+                  {sortKey === "name" ? "Name" : sortKey === "size" ? "Size" : "Modified"} {sortKey === "name" ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
                 </Button>
               </div>
             </div>
@@ -722,9 +734,9 @@ export default function App() {
             <div className="flex-1 overflow-auto px-6 pb-6">
               {view === "list" ? (
                 <div className="rounded-lg border overflow-hidden">
-                  <div className="grid grid-cols-[2rem_1fr_12rem_6rem_2rem] items-center gap-2 border-b bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                  <div className="grid grid-cols-[2rem_1fr_6rem_2rem] md:grid-cols-[2rem_1fr_12rem_6rem_2rem] items-center gap-2 border-b bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                     <Checkbox
-                      checked={selected.size > 0 && selected.size === filtered.length}
+                      checked={selected.size === 0 ? false : selected.size === filtered.length ? true : "indeterminate"}
                       onCheckedChange={() =>
                         setSelected(
                           selected.size === filtered.length ? new Set() : new Set(filtered.map((f) => f.name)),
@@ -747,12 +759,11 @@ export default function App() {
                         key={id}
                         data-row={id}
                         tabIndex={0}
-                        role="button"
-                        aria-label={f.name}
+                        aria-label={`${f.name}${f.isDir ? ", folder" : `, ${kind}, ${humansize(f.sz)}`}`}
                         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (f.isDir) open(f); else openPreview(f); } else if (e.key === " ") { e.preventDefault(); toggle(id); } }}
                         onDoubleClick={() => { if (!f.isDir) openPreview(f); }}
                         className={cn(
-                          "grid grid-cols-[2rem_1fr_12rem_6rem_2rem] items-center gap-2 px-3 py-2.5 border-b last:border-0 text-sm hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:bg-accent/60",
+                          "grid grid-cols-[2rem_1fr_6rem_2rem] md:grid-cols-[2rem_1fr_12rem_6rem_2rem] items-center gap-2 px-3 py-2.5 border-b last:border-0 text-sm hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:bg-accent/60",
                           f.isDir && "cursor-pointer",
                           isSel && "bg-primary/10",
                         )}
@@ -772,7 +783,7 @@ export default function App() {
                             <span className="truncate text-xs text-muted-foreground">/{f.href.slice(0, f.href.lastIndexOf("/"))}/</span>
                           )}
                         </span>
-                        <span className="text-muted-foreground truncate">{fmtDate(f.dt)}</span>
+                        <span className="text-muted-foreground truncate hidden md:block">{fmtDate(f.dt)}</span>
                         <span className="text-muted-foreground text-right">{f.isDir ? "-" : humansize(f.sz)}</span>
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
@@ -789,11 +800,11 @@ export default function App() {
                                   {f.isDir ? "Download (ZIP)" : "Download"}
                                 </a>
                               </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => { setSelected(new Set([id])); if (canMove) { setRenameName(f.name); setRenameOpen(true); } }}>Rename</DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => { setSelected(new Set([id])); setPicker({ mode: "move", target: "/" }); }}>Move to…</DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => { setSelected(new Set([id])); setPicker({ mode: "copy", target: "/" }); }}>Copy to…</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { setSelected(new Set([id])); if (canMove) { setRenameName(f.name); setRenameOpen(true); } }} disabled={!canMove}>Rename</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { setSelected(new Set([id])); setPicker({ mode: "move", target: "/" }); }} disabled={!canMove}>Move to…</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { setSelected(new Set([id])); setPicker({ mode: "copy", target: "/" }); }} disabled={!canMove}>Copy to…</DropdownMenuItem>
                             <DropdownMenuItem onClick={() => { setSelected(new Set([id])); openShareDialog(); }}>Share</DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => { setSelected(new Set([id])); setConfirmDelete(true); }}>Move to trash</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { setSelected(new Set([id])); setConfirmDelete(true); }} disabled={!canDelete}>Delete</DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </div>
@@ -814,13 +825,12 @@ export default function App() {
                         key={id}
                         data-row={id}
                         tabIndex={0}
-                        role="button"
-                        aria-label={f.name}
+                        aria-label={`${f.name}${f.isDir ? ", folder" : `, ${kind}, ${humansize(f.sz)}`}`}
                         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (f.isDir) open(f); else openPreview(f); } else if (e.key === " ") { e.preventDefault(); toggle(id); } }}
                         onDoubleClick={() => { if (!f.isDir) openPreview(f); }}
                         onClick={() => (f.isDir ? open(f) : toggle(id))}
                         className={cn(
-                          "rounded-lg border p-3 hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          "relative rounded-lg border p-3 hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                           f.isDir && "cursor-pointer",
                           selected.has(id) && "bg-primary/10 border-primary/30",
                         )}
@@ -832,7 +842,29 @@ export default function App() {
                             <Icon className={cn("h-10 w-10", KIND_COLOR[kind])} />
                           )}
                         </div>
-                        <p className="mt-2 truncate text-sm font-medium">{f.name}</p>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button variant="ghost" size="icon" className="absolute right-2 top-2 h-8 w-8 bg-background/80" onClick={(e) => e.stopPropagation()} aria-label="File actions">
+                              <MoreVertical className="h-4 w-4" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            {previewKindOf(f) !== null && (
+                              <DropdownMenuItem onClick={() => openPreview(f)}>Preview</DropdownMenuItem>
+                            )}
+                            <DropdownMenuItem asChild>
+                              <a href={f.isDir ? zipOf(f) : dlOf(f)} target="_blank" rel="noreferrer">
+                                {f.isDir ? "Download (ZIP)" : "Download"}
+                              </a>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { setSelected(new Set([id])); if (canMove) { setRenameName(f.name); setRenameOpen(true); } }} disabled={!canMove}>Rename</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { setSelected(new Set([id])); setPicker({ mode: "move", target: "/" }); }} disabled={!canMove}>Move to…</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { setSelected(new Set([id])); setPicker({ mode: "copy", target: "/" }); }} disabled={!canMove}>Copy to…</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { setSelected(new Set([id])); openShareDialog(); }}>Share</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { setSelected(new Set([id])); setConfirmDelete(true); }} disabled={!canDelete}>Delete</DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                        <p className="mt-2 truncate text-sm font-medium pr-8">{f.name}</p>
                         <p className="text-xs text-muted-foreground">{fmtDate(f.dt)}</p>
                       </div>
                     );
@@ -875,7 +907,7 @@ export default function App() {
                   {canDelete && selEntries.length > 0 && (
                     <>
                       <ContextMenuSeparator />
-                      <ContextMenuItem onSelect={() => setConfirmDelete(true)}>Move to trash{selEntries.length > 1 ? ` (${selEntries.length})` : ""}</ContextMenuItem>
+                      <ContextMenuItem onSelect={() => setConfirmDelete(true)}>Delete{selEntries.length > 1 ? ` (${selEntries.length})` : ""}</ContextMenuItem>
                     </>
                   )}
                 </>
@@ -929,7 +961,7 @@ export default function App() {
             )}
 
             {previewEntry && previewKind && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={() => setPreviewId(null)}>
+              <div role="dialog" aria-modal="true" aria-label={previewEntry ? `Preview ${previewEntry.name}` : "Preview"} className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={() => setPreviewId(null)}>
                 <div className="flex max-h-full w-[min(92vw,58rem)] flex-col rounded-lg bg-background shadow-xl" onClick={(e) => e.stopPropagation()}>
                   <div className="flex items-center gap-2 border-b px-4 py-3">
                     <p className="min-w-0 flex-1 truncate font-medium">{previewEntry.name}</p>
@@ -943,7 +975,7 @@ export default function App() {
                     <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={() => navigator.clipboard.writeText(location.origin + dlOf(previewEntry))} aria-label="Copy link">
                       <Link2 className="h-4 w-4" />
                     </Button>
-                    <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={() => setPreviewId(null)} aria-label="Close preview">
+                    <Button autoFocus variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={() => setPreviewId(null)} aria-label="Close preview">
                       <X className="h-4 w-4" />
                     </Button>
                   </div>
@@ -991,7 +1023,7 @@ export default function App() {
             )}
 
             {sharesOpen && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setSharesOpen(false)} onKeyDown={(e) => e.key === "Escape" && setSharesOpen(false)} tabIndex={-1}>
+              <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setSharesOpen(false)} onKeyDown={(e) => e.key === "Escape" && setSharesOpen(false)} tabIndex={-1}>
                 <div className="w-[26rem] rounded-lg bg-background p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
                   <p className="font-medium">Your shares</p>
                   {sharesErr && <p className="mt-2 text-sm text-destructive">{sharesErr}</p>}
@@ -1021,7 +1053,7 @@ export default function App() {
             )}
 
             {loginOpen && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setLoginOpen(false)} onKeyDown={(e) => e.key === "Escape" && setLoginOpen(false)} tabIndex={-1}>
+              <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setLoginOpen(false)} onKeyDown={(e) => e.key === "Escape" && setLoginOpen(false)} tabIndex={-1}>
                 <div className="w-80 rounded-lg bg-background p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
                   {data?.acct && data.acct !== "*" ? (
                     <>
@@ -1053,7 +1085,7 @@ export default function App() {
             )}
 
             {showMkdir && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setShowMkdir(false)} onKeyDown={(e) => e.key === "Escape" && setShowMkdir(false)} tabIndex={-1}>
+              <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setShowMkdir(false)} onKeyDown={(e) => e.key === "Escape" && setShowMkdir(false)} tabIndex={-1}>
                 <div className="w-80 rounded-lg bg-background p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
                   <p className="font-medium mb-3">New folder in {path}</p>
                   <Input autoFocus value={mkdirName} onChange={(e) => setMkdirName(e.target.value)} placeholder="Folder name" onKeyDown={(e) => e.key === "Enter" && doMkdir()} />
@@ -1066,7 +1098,7 @@ export default function App() {
             )}
 
             {shareOpen && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setShareOpen(false)} onKeyDown={(e) => e.key === "Escape" && setShareOpen(false)} tabIndex={-1}>
+              <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setShareOpen(false)} onKeyDown={(e) => e.key === "Escape" && setShareOpen(false)} tabIndex={-1}>
                 <div className="w-96 rounded-lg bg-background p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
                   <p className="font-medium">Share {selected.size} item{selected.size === 1 ? "" : "s"}</p>
                   {shareUrl ? (
@@ -1102,7 +1134,7 @@ export default function App() {
               </div>
             )}
             {renameOpen && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setRenameOpen(false)} onKeyDown={(e) => e.key === "Escape" && setRenameOpen(false)} tabIndex={-1}>
+              <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setRenameOpen(false)} onKeyDown={(e) => e.key === "Escape" && setRenameOpen(false)} tabIndex={-1}>
                 <div className="w-96 rounded-lg bg-background p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
                   <p className="font-medium">Rename</p>
                   <Input autoFocus value={renameName} onChange={(e) => setRenameName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && doRename()} className="mt-3" />
@@ -1115,7 +1147,7 @@ export default function App() {
             )}
 
             {picker && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setPicker(null)} onKeyDown={(e) => e.key === "Escape" && setPicker(null)} tabIndex={-1}>
+              <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setPicker(null)} onKeyDown={(e) => e.key === "Escape" && setPicker(null)} tabIndex={-1}>
                 <div className="w-96 rounded-lg bg-background p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
                   <p className="font-medium">{picker.mode === "move" ? "Move" : "Copy"} to…</p>
                   <p className="mt-1 text-sm text-muted-foreground">in <span className="font-mono">{picker.target}</span></p>
@@ -1140,12 +1172,12 @@ export default function App() {
               </div>
             )}
             {confirmDelete && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setConfirmDelete(false)} onKeyDown={(e) => e.key === "Escape" && setConfirmDelete(false)} tabIndex={-1}>
+              <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setConfirmDelete(false)} onKeyDown={(e) => e.key === "Escape" && setConfirmDelete(false)} tabIndex={-1}>
                 <div className="w-96 rounded-lg bg-background p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
                   <p className="font-medium">Delete {selected.size} item{selected.size === 1 ? "" : "s"}?</p>
                   <p className="mt-1 text-sm text-muted-foreground">This cannot be undone. Copyparty keeps no trash bin.</p>
                   <ul className="mt-3 max-h-32 overflow-auto rounded-xl bg-muted/50 p-3 text-sm">
-                    {[...selected].map((n) => <li key={n} className="truncate">{n}</li>)}
+                    {selEntries.map((f) => <li key={idOf(f)} className="truncate">{f.name}</li>)}
                   </ul>
                   <div className="mt-4 flex justify-end gap-2">
                     <Button variant="outline" size="sm" onClick={() => setConfirmDelete(false)}>Cancel</Button>
