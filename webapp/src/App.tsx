@@ -203,6 +203,28 @@ export default function App() {
   const canDelete = perms.includes("delete");
   const canMove = perms.includes("move");
 
+  // Context menu: row right-clicked (null = empty area), plus helpers
+  const [ctxRow, setCtxRow] = useState<string | null>(null);
+  const idOf = (f: LsEntry) => (inSearch ? f.href : f.name);
+  const dlOf = (f: LsEntry) => (inSearch ? "/" + f.href : (path.endsWith("/") ? path : path + "/") + encodeURIComponent(f.name));
+  const zipOf = (f: LsEntry) => dlOf(f) + "/?zip=crc";
+  const selEntries: LsEntry[] = useMemo(() => {
+    const byId = new Map(filtered.map((f) => [(inSearch ? f.href : f.name), f]));
+    return [...selected].map((s) => byId.get(s)).filter((f): f is LsEntry => !!f);
+  }, [selected, filtered, inSearch]);
+  const ctxEntry = ctxRow ? selEntries.find((f) => idOf(f) === ctxRow) ?? null : null;
+
+  function onListContextMenu(e: React.MouseEvent) {
+    const rowEl = (e.target as HTMLElement).closest("[data-row]");
+    const id = rowEl?.getAttribute("data-row") ?? null;
+    if (id) {
+      setSelected((s) => (s.has(id) ? s : new Set([id])));
+      setCtxRow(id);
+    } else {
+      setCtxRow(null);
+    }
+  }
+
   function updateUpload(id: string, progress: UploadProgress) {
     setUploads((us) => us.map((u) => (u.id === id ? { ...u, progress } : u)));
     uploadsRef.current = uploadsRef.current.map((u) => (u.id === id ? { ...u, progress } : u));
@@ -558,6 +580,8 @@ export default function App() {
               )}
             </div>
 
+            <ContextMenu>
+            <ContextMenuTrigger asChild onContextMenu={onListContextMenu}>
             <div className="flex-1 overflow-auto px-6 pb-6">
               {view === "list" ? (
                 <div className="rounded-lg border overflow-hidden">
@@ -580,12 +604,11 @@ export default function App() {
                     const Icon = KIND_ICON[kind] ?? File;
                     const id = inSearch ? f.href : f.name;
                     const isSel = selected.has(id);
-                    const selOne = () => setSelected(new Set([id]));
                     const dlHref = inSearch ? "/" + f.href : (path.endsWith("/") ? path : path + "/") + encodeURIComponent(f.name);
                     return (
-                      <ContextMenu key={id}>
-                      <ContextMenuTrigger asChild onContextMenu={() => { if (!selected.has(id)) selOne(); }}>
                       <div
+                        key={id}
+                        data-row={id}
                         tabIndex={0}
                         role="button"
                         aria-label={f.name}
@@ -616,36 +639,19 @@ export default function App() {
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            <DropdownMenuItem onClick={() => f.isDir ? open(f) : undefined}>
-                              {f.isDir ? "Open" : "Open file"}
-                            </DropdownMenuItem>
                               <DropdownMenuItem asChild>
-                                <a href={(path.endsWith("/") ? path : path + "/") + encodeURIComponent(f.name)} target="_blank" rel="noreferrer">
-                                  Download
+                                <a href={f.isDir ? zipOf(f) : dlHref} target="_blank" rel="noreferrer">
+                                  {f.isDir ? "Download (ZIP)" : "Download"}
                                 </a>
                               </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => { setSelected(new Set([f.name])); if (canMove) { setRenameName(f.name); setRenameOpen(true); } }}>Rename</DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => { setSelected(new Set([f.name])); setPicker({ mode: "move", target: "/" }); }}>Move to…</DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => { setSelected(new Set([f.name])); setPicker({ mode: "copy", target: "/" }); }}>Copy to…</DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => { selOne(); setConfirmDelete(true); }}>Move to trash</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { setSelected(new Set([id])); if (canMove) { setRenameName(f.name); setRenameOpen(true); } }}>Rename</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { setSelected(new Set([id])); setPicker({ mode: "move", target: "/" }); }}>Move to…</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { setSelected(new Set([id])); setPicker({ mode: "copy", target: "/" }); }}>Copy to…</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { setSelected(new Set([id])); openShareDialog(); }}>Share</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { setSelected(new Set([id])); setConfirmDelete(true); }}>Move to trash</DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </div>
-                      </ContextMenuTrigger>
-                      <ContextMenuContent>
-                        <ContextMenuItem onSelect={() => f.isDir ? open(f) : undefined}>{f.isDir ? "Open" : "Open file"}</ContextMenuItem>
-                        <ContextMenuItem asChild>
-                          <a href={dlHref} target="_blank" rel="noreferrer">Download</a>
-                        </ContextMenuItem>
-                        <ContextMenuSeparator />
-                        <ContextMenuItem disabled={!canMove} onSelect={() => { selOne(); setRenameName(f.name); setRenameOpen(true); }}>Rename</ContextMenuItem>
-                        <ContextMenuItem disabled={!canMove} onSelect={() => { selOne(); setPicker({ mode: "move", target: "/" }); }}>Move to…</ContextMenuItem>
-                        <ContextMenuItem disabled={!canMove} onSelect={() => { selOne(); setPicker({ mode: "copy", target: "/" }); }}>Copy to…</ContextMenuItem>
-                        <ContextMenuItem onSelect={() => { selOne(); openShareDialog(); }}>Share</ContextMenuItem>
-                        <ContextMenuSeparator />
-                        <ContextMenuItem disabled={!canDelete} onSelect={() => { selOne(); setConfirmDelete(true); }}>Move to trash</ContextMenuItem>
-                      </ContextMenuContent>
-                      </ContextMenu>
                     );
                   })}
                   {!loading && filtered.length === 0 && (
@@ -657,13 +663,11 @@ export default function App() {
                   {filtered.map((f) => {
                     const kind = kindOf(f);
                     const Icon = KIND_ICON[kind] ?? File;
-                    const id = inSearch ? f.href : f.name;
-                    const selOne = () => setSelected(new Set([id]));
-                    const dlHref = inSearch ? "/" + f.href : (path.endsWith("/") ? path : path + "/") + encodeURIComponent(f.name);
+                    const id = idOf(f);
                     return (
-                      <ContextMenu key={id}>
-                      <ContextMenuTrigger asChild onContextMenu={() => { if (!selected.has(id)) selOne(); }}>
                       <div
+                        key={id}
+                        data-row={id}
                         tabIndex={0}
                         role="button"
                         aria-label={f.name}
@@ -681,26 +685,70 @@ export default function App() {
                         <p className="mt-2 truncate text-sm font-medium">{f.name}</p>
                         <p className="text-xs text-muted-foreground">{fmtDate(f.dt)}</p>
                       </div>
-                      </ContextMenuTrigger>
-                      <ContextMenuContent>
-                        <ContextMenuItem onSelect={() => f.isDir ? open(f) : undefined}>{f.isDir ? "Open" : "Open file"}</ContextMenuItem>
-                        <ContextMenuItem asChild>
-                          <a href={dlHref} target="_blank" rel="noreferrer">Download</a>
-                        </ContextMenuItem>
-                        <ContextMenuSeparator />
-                        <ContextMenuItem disabled={!canMove} onSelect={() => { selOne(); setRenameName(f.name); setRenameOpen(true); }}>Rename</ContextMenuItem>
-                        <ContextMenuItem disabled={!canMove} onSelect={() => { selOne(); setPicker({ mode: "move", target: "/" }); }}>Move to…</ContextMenuItem>
-                        <ContextMenuItem disabled={!canMove} onSelect={() => { selOne(); setPicker({ mode: "copy", target: "/" }); }}>Copy to…</ContextMenuItem>
-                        <ContextMenuItem onSelect={() => { selOne(); openShareDialog(); }}>Share</ContextMenuItem>
-                        <ContextMenuSeparator />
-                        <ContextMenuItem disabled={!canDelete} onSelect={() => { selOne(); setConfirmDelete(true); }}>Move to trash</ContextMenuItem>
-                      </ContextMenuContent>
-                      </ContextMenu>
                     );
                   })}
                 </div>
               )}
             </div>
+            </ContextMenuTrigger>
+            <ContextMenuContent>
+              {ctxRow ? (
+                <>
+                  {selEntries.length === 1 && ctxEntry && (
+                    <>
+                      <ContextMenuItem onSelect={() => ctxEntry.isDir ? open(ctxEntry) : window.open(dlOf(ctxEntry), "_blank", "noreferrer")}>
+                        Open
+                      </ContextMenuItem>
+                      <ContextMenuItem asChild>
+                        <a href={ctxEntry.isDir ? zipOf(ctxEntry) : dlOf(ctxEntry)} target="_blank" rel="noreferrer">
+                          {ctxEntry.isDir ? "Download (ZIP)" : "Download"}
+                        </a>
+                      </ContextMenuItem>
+                      <ContextMenuSeparator />
+                    </>
+                  )}
+                  {canMove && selEntries.length === 1 && ctxEntry && (
+                    <ContextMenuItem onSelect={() => { setRenameName(ctxEntry.name); setRenameOpen(true); }}>Rename</ContextMenuItem>
+                  )}
+                  {canMove && selEntries.length > 0 && (
+                    <>
+                      <ContextMenuItem onSelect={() => setPicker({ mode: "move", target: "/" })}>Move to…</ContextMenuItem>
+                      <ContextMenuItem onSelect={() => setPicker({ mode: "copy", target: "/" })}>Copy to…</ContextMenuItem>
+                    </>
+                  )}
+                  {selEntries.length > 0 && (
+                    <ContextMenuItem onSelect={openShareDialog}>Share{selEntries.length > 1 ? ` (${selEntries.length})` : ""}</ContextMenuItem>
+                  )}
+                  {canDelete && selEntries.length > 0 && (
+                    <>
+                      <ContextMenuSeparator />
+                      <ContextMenuItem onSelect={() => setConfirmDelete(true)}>Move to trash{selEntries.length > 1 ? ` (${selEntries.length})` : ""}</ContextMenuItem>
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  {canWrite && (
+                    <>
+                      <ContextMenuItem onSelect={() => fileInputRef.current?.click()}>Upload file</ContextMenuItem>
+                      <ContextMenuItem onSelect={() => setShowMkdir(true)}>New folder</ContextMenuItem>
+                      <ContextMenuSeparator />
+                    </>
+                  )}
+                  <ContextMenuItem onSelect={() => load(path)}>Refresh</ContextMenuItem>
+                  {selected.size > 0 && (
+                    <ContextMenuItem onSelect={() => setSelected(new Set())}>Clear selection</ContextMenuItem>
+                  )}
+                  {filtered.length > 0 && (
+                    <ContextMenuItem onSelect={() => setSelected(new Set(filtered.map(idOf)))}>Select all</ContextMenuItem>
+                  )}
+                  <ContextMenuSeparator />
+                  <ContextMenuItem onSelect={() => setView("list")}>View as list{view === "list" ? " ✓" : ""}</ContextMenuItem>
+                  <ContextMenuItem onSelect={() => setView("grid")}>View as grid{view === "grid" ? " ✓" : ""}</ContextMenuItem>
+                </>
+              )}
+            </ContextMenuContent>
+            </ContextMenu>
 
             {uploads.length > 0 && (
               <div className="border-t px-6 py-3 space-y-2 bg-muted/30">
