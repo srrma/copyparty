@@ -1436,6 +1436,14 @@ class HttpCli(object):
                 self.log(" `-- %r" % (self.vpath,))
 
         # modern web app (built from webapp/ into web/app/)
+        if (
+            getattr(self.args, "app_ui", False)
+            and not self.uparam
+            and self.vpath.strip("/") in ("", "index.html")
+        ):
+            self.redirect("app", use302=True, status=302)
+            return True
+
         if self.vpath == "app" or self.vpath.startswith("app/"):
             rel = self.vpath[3:].lstrip("/")
             if rel in ("", "index.html"):

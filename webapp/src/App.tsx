@@ -11,6 +11,7 @@ import {
   FileCode,
   File,
   Home,
+  Share2,
   LayoutGrid,
   List,
   Search,
@@ -35,6 +36,7 @@ import { cn } from "@/lib/utils";
 import { fetchLs, humansize, kindOf, searchFiles, splitPath, type LsEntry, type LsResult } from "@/lib/api";
 import { deleteItem, mkdir as apiMkdir, uploadFile, type UploadProgress } from "@/lib/upload";
 import { copyItem, moveItem, renameItem } from "@/lib/ops";
+import { createShare, randomShareKey } from "@/lib/share";
 
 interface ActiveUpload {
   id: string;
@@ -94,6 +96,14 @@ export default function App() {
   const [pickerDirs, setPickerDirs] = useState<LsEntry[]>([]);
   const [searchHits, setSearchHits] = useState<LsEntry[] | null>(null);
   const [searching, setSearching] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareKey, setShareKey] = useState("");
+  const [sharePerms, setSharePerms] = useState({ read: true, write: false, get: true });
+  const [shareExp, setShareExp] = useState("0");
+  const [sharePw, setSharePw] = useState("");
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const [sharing, setSharing] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const uploadsRef = useRef<ActiveUpload[]>([]);
 
@@ -278,6 +288,48 @@ export default function App() {
     }
   }
 
+  function openShareDialog() {
+    setShareKey(randomShareKey());
+    setSharePerms({ read: true, write: false, get: true });
+    setShareExp("0");
+    setSharePw("");
+    setShareUrl(null);
+    setShareError(null);
+    setShareOpen(true);
+  }
+
+  async function doShare() {
+    const vps: string[] = [];
+    const base = path.endsWith("/") ? path : path + "/";
+    for (const name of selected) {
+      const entry = entries.find((e) => e.name === name);
+      if (entry && entry.isDir) vps.push(base + name + "/");
+      else vps.push(base + name);
+    }
+    const perms = [
+      ...(sharePerms.read ? ["read"] : []),
+      ...(sharePerms.write ? ["write"] : []),
+      ...(sharePerms.get ? ["get"] : []),
+    ];
+    if (!shareKey.trim() || perms.length === 0) return;
+    setSharing(true);
+    setShareError(null);
+    try {
+      const url = await createShare({
+        k: shareKey.trim(),
+        vps,
+        perms,
+        expMinutes: parseInt(shareExp, 10) || 0,
+        pw: sharePw,
+      });
+      setShareUrl(url);
+    } catch (e) {
+      setShareError(e instanceof Error ? e.message : "failed");
+    } finally {
+      setSharing(false);
+    }
+  }
+
   async function doMkdir() {
     const name = mkdirName.trim();
     if (!name) return;
@@ -438,6 +490,9 @@ export default function App() {
                   </Button>
                   <Button size="sm" variant="outline" disabled={!canMove} onClick={() => setPicker({ mode: "copy", target: "/" })}>
                     Copy
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={openShareDialog}>
+                    <Share2 className="h-4 w-4" /> Share
                   </Button>
                   <Button size="sm" variant="destructive" disabled={!canDelete} onClick={() => setConfirmDelete(true)}>
                     <Trash2 className="h-4 w-4" /> Delete
@@ -641,6 +696,42 @@ export default function App() {
               </div>
             )}
 
+            {shareOpen && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setShareOpen(false)} onKeyDown={(e) => e.key === "Escape" && setShareOpen(false)} tabIndex={-1}>
+                <div className="w-96 rounded-lg bg-background p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+                  <p className="font-medium">Share {selected.size} item{selected.size === 1 ? "" : "s"}</p>
+                  {shareUrl ? (
+                    <>
+                      <Input readOnly value={shareUrl} className="mt-3 font-mono text-xs" />
+                      {shareError && <p className="mt-2 text-sm text-destructive">{shareError}</p>}
+                      <div className="mt-4 flex justify-end gap-2">
+                        <Button variant="outline" size="sm" onClick={() => { navigator.clipboard.writeText(shareUrl); }}>Copy link</Button>
+                        <Button size="sm" onClick={() => setShareOpen(false)}>Done</Button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <label className="mt-3 block text-sm text-muted-foreground">Share key <span className="text-muted-foreground/70">(letters, digits, - _)</span></label>
+                      <Input value={shareKey} onChange={(e) => setShareKey(e.target.value)} className="mt-1 font-mono" />
+                      <div className="mt-3 flex items-center gap-4 text-sm">
+                        <label className="flex items-center gap-1.5"><Checkbox checked={sharePerms.read} onCheckedChange={(v) => setSharePerms({ ...sharePerms, read: !!v })} /> Read</label>
+                        <label className="flex items-center gap-1.5"><Checkbox checked={sharePerms.write} onCheckedChange={(v) => setSharePerms({ ...sharePerms, write: !!v })} /> Write</label>
+                        <label className="flex items-center gap-1.5"><Checkbox checked={sharePerms.get} onCheckedChange={(v) => setSharePerms({ ...sharePerms, get: !!v })} /> Get</label>
+                      </div>
+                      <div className="mt-3 grid grid-cols-2 gap-2">
+                        <label className="block text-sm text-muted-foreground">Expires in (minutes, 0 = never)<Input value={shareExp} onChange={(e) => setShareExp(e.target.value)} className="mt-1" /></label>
+                        <label className="block text-sm text-muted-foreground">Password (optional)<Input value={sharePw} onChange={(e) => setSharePw(e.target.value)} className="mt-1" /></label>
+                      </div>
+                      {shareError && <p className="mt-2 text-sm text-destructive">{shareError}</p>}
+                      <div className="mt-4 flex justify-end gap-2">
+                        <Button variant="outline" size="sm" onClick={() => setShareOpen(false)}>Cancel</Button>
+                        <Button size="sm" disabled={sharing || !shareKey.trim() || (!sharePerms.read && !sharePerms.write && !sharePerms.get)} onClick={doShare}>Create share</Button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
             {renameOpen && (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setRenameOpen(false)} onKeyDown={(e) => e.key === "Escape" && setRenameOpen(false)} tabIndex={-1}>
                 <div className="w-96 rounded-lg bg-background p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
