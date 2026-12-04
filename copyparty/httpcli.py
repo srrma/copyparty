@@ -6649,6 +6649,29 @@ class HttpCli(object):
             rows = [x for x in rows if x[5] == self.uname]
 
         q = "select vp from sf where k=? limit 99"
+
+        if self.uparam.get("j"):
+            # JSON mode for the webapp frontend; the legacy UI
+            # keeps the HTML template below.
+            shares = []
+            for r in rows:
+                zstl = cur.execute(q, (r[0],)).fetchall()
+                shares.append(
+                    {
+                        "k": r[0],
+                        "perms": r[3],
+                        "un": r[5],
+                        "t0": r[6],
+                        "t1": r[7],
+                        "vps": [z[0] for z in zstl],
+                    }
+                )
+            self.reply(
+                json.dumps({"shares": shares}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            return True
+
         for r in rows:
             if not r[4]:
                 r[4] = "---"

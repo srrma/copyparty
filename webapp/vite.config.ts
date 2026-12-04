@@ -16,9 +16,9 @@ function copypartyProxy(): Plugin {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const url = req.url ?? ''
-        // forward API traffic: ?ls listings plus all mutations
-        // (uploads, mkdir, delete). Vite assets are GET only.
-        if (!url.includes('?ls') && req.method === 'GET') return next()
+        // forward API traffic: ?ls listings, ?shares, plus all
+        // mutations (uploads, mkdir, delete). Vite assets are GET only.
+        if (!url.includes('?ls') && !url.includes('?shares') && req.method === 'GET') return next()
         const target = new URL(url, backend)
         const headers = { ...req.headers, host: target.host };
         // Drop Origin: copyparty rejects mutating requests whose

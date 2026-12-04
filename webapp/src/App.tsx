@@ -46,6 +46,7 @@ import { deleteItem, mkdir as apiMkdir, uploadFile, type UploadProgress } from "
 import { copyItem, moveItem, renameItem } from "@/lib/ops";
 import { createShare, randomShareKey } from "@/lib/share";
 import { login, logout } from "@/lib/auth";
+import { listShares, revokeShare, permsLabel, type Share } from "@/lib/shares";
 
 interface ActiveUpload {
   id: string;
@@ -118,6 +119,9 @@ export default function App() {
   const [loginP, setLoginP] = useState("");
   const [loginErr, setLoginErr] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
+  const [sharesOpen, setSharesOpen] = useState(false);
+  const [shares, setShares] = useState<Share[]>([]);
+  const [sharesErr, setSharesErr] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const uploadsRef = useRef<ActiveUpload[]>([]);
 
@@ -366,6 +370,25 @@ export default function App() {
     }
   }
 
+  async function openShares() {
+    setSharesOpen(true);
+    setSharesErr(null);
+    try {
+      setShares(await listShares());
+    } catch (e) {
+      setSharesErr(e instanceof Error ? e.message : "cannot load shares");
+    }
+  }
+
+  async function doRevoke(key: string) {
+    try {
+      await revokeShare(key);
+      setShares((s) => s.filter((x) => x.k !== key));
+    } catch (e) {
+      setSharesErr(e instanceof Error ? e.message : "cannot revoke share");
+    }
+  }
+
   async function doLogin() {
     if (!loginP) return;
     setLoggingIn(true);
@@ -443,6 +466,9 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            {data?.acct && data.acct !== "*" && (
+              <Button variant="ghost" size="sm" onClick={openShares}>Shares</Button>
+            )}
             <Button
               variant="ghost"
               size="sm"
@@ -815,6 +841,36 @@ export default function App() {
                     </div>
                   );
                 })}
+              </div>
+            )}
+
+            {sharesOpen && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setSharesOpen(false)} onKeyDown={(e) => e.key === "Escape" && setSharesOpen(false)} tabIndex={-1}>
+                <div className="w-[26rem] rounded-lg bg-background p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+                  <p className="font-medium">Your shares</p>
+                  {sharesErr && <p className="mt-2 text-sm text-destructive">{sharesErr}</p>}
+                  {!sharesErr && shares.length === 0 && <p className="mt-2 text-sm text-muted-foreground">No shares yet</p>}
+                  <div className="mt-3 max-h-72 overflow-auto space-y-3">
+                    {shares.map((s) => (
+                      <div key={s.k}>
+                        <p className="text-sm font-mono">{s.k}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {permsLabel(s.perms)} · expires {s.t1 ? new Date(s.t1 * 1000).toISOString().slice(0, 10) : "never"}
+                        </p>
+                        {s.vps.map((vp) => (
+                          <p key={vp} className="truncate text-xs text-muted-foreground font-mono">{vp}</p>
+                        ))}
+                        <div className="mt-1 flex gap-2">
+                          <Button variant="outline" size="sm" onClick={() => navigator.clipboard.writeText(location.origin + "/shr/" + s.k + "/")}>Copy link</Button>
+                          <Button variant="outline" size="sm" className="text-destructive" onClick={() => doRevoke(s.k)}>Revoke</Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-4 flex justify-end">
+                    <Button size="sm" onClick={() => setSharesOpen(false)}>Done</Button>
+                  </div>
+                </div>
               </div>
             )}
 
